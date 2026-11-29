@@ -1,0 +1,315 @@
+\documentclass[journal,10pt]{IEEEtran}
+\usepackage{fontspec}
+\setmainfont{Liberation Serif}
+\setsansfont{Liberation Sans}
+\setmonofont{DejaVu Sans Mono}
+\usepackage{amsmath,amssymb,booktabs,array,tabularx}
+\usepackage{graphicx,tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage{cite}
+\usepackage[hidelinks]{hyperref}
+\newcommand{\care}{\textsc{CARE}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\ind}{\mathbb{I}}
+\newcommand{\refurl}[1]{\href{https://arxiv.org/abs/#1}{arXiv:#1}}
+\renewcommand{\abstractname}{Tóm tắt}
+\renewcommand{\IEEEkeywordsname}{Từ khóa}
+\renewcommand{\refname}{Tài liệu tham khảo}
+\renewcommand{\figurename}{Hình}
+\renewcommand{\tablename}{Bảng}
+\markboth{Báo cáo nghiên cứu và đề cương thực nghiệm, tháng 11/2026}{CARE: Quản lý phiên làm việc của tác tử lập trình}
+\title{Khi nào nên làm mới ngữ cảnh? Quản lý phiên làm việc có xét bộ nhớ đệm và ràng buộc hồi quy cho tác tử lập trình dài hạn}
+\author{Ly Ngoc Vu\thanks{Nhà nghiên cứu độc lập. Đề xuất nghiên cứu cho Pi-capsule và Pi-pulse. Mốc khảo sát tài liệu: 29/11/2026. Bản thảo theo định dạng IEEE Journal. IEEE chưa chấp nhận bài báo này. Báo cáo chưa có kết quả thực nghiệm gốc.}}
+\begin{document}
+\maketitle
+\begin{abstract}
+Các tác tử lập trình dài hạn tích lũy lịch sử tương tác khi chỉnh sửa phần mềm. Sản phẩm phần mềm được lưu qua các phiên. Nén ngữ cảnh và làm mới phiên có thể giảm chi phí suy luận. Hai thao tác này cũng có thể giúp tác tử thoát khỏi quá trình thực thi kém hiệu quả. Tuy nhiên, chúng có thể làm mất bằng chứng, vô hiệu hóa bộ nhớ đệm prompt và gây hồi quy. Các công trình trước nghiên cứu nén chủ động, dừng sớm, thử lại có bảo toàn trạng thái, giá trị can thiệp và tiếp quản giữa các mô hình. Báo cáo tổng hợp các công trình đó và đề xuất Context-Aware Renewal Engine (CARE). CARE là bộ điều khiển hộp đen tại tầng thực thi. CARE chọn tiếp tục, che quan sát, nén hoặc làm mới phiên. Các lựa chọn phải đáp ứng ràng buộc về tài nguyên và bảo toàn hành vi. Giả thuyết chính là bộ điều khiển học từ các nhánh tiếp tục ghép cặp có thể cải thiện đánh đổi chi phí--chất lượng trên nhiệm vụ có yêu cầu thay đổi. Bộ điều khiển phải giữ các yêu cầu còn hiệu lực. Thí nghiệm nhân tố tách ảnh hưởng của ngữ cảnh hiển thị và định danh phiên nếu API cho phép điều khiển độc lập. Đề cương sử dụng ngân sách còn lại bằng nhau, lần chạy lặp, phân chia theo kho mã, ước lượng bất định, hạch toán cache và kiểm thử hồi quy thực thi được. Pi-pulse cung cấp môi trường thực thi ban đầu. Pi-capsule cung cấp cấu hình tái lập. Đây là khảo sát phạm vi, chưa phải tổng quan hệ thống hoàn chỉnh. Phương pháp và đề cương chưa được kiểm chứng. Nghiên cứu chấp nhận kết quả âm, kể cả khi tiếp tục không gián đoạn tốt hơn.
+\end{abstract}
+\begin{IEEEkeywords}
+Tác tử lập trình, quản lý ngữ cảnh, chuyển giao phiên, kỹ nghệ phần mềm thực nghiệm, prompt caching, hồi quy hành vi, chính sách can thiệp, mô hình ngôn ngữ lớn.
+\end{IEEEkeywords}
+
+\section{Giới thiệu}
+Tác tử lập trình (coding agent) đọc tệp, thực thi công cụ, chỉnh sửa kho mã và kiểm tra lời giải từng phần. Trạng thái quan sát được không chỉ gồm prompt hoặc kho mã. Thư mục làm việc, yêu cầu người dùng, kết quả công cụ và kế hoạch tương tác với lịch sử thông điệp. Phiên mới có thể giảm thông tin không liên quan. Phiên mới cũng có thể loại bỏ bằng chứng cần cho hành động tiếp theo. Chưa có bằng chứng cho một số lượt tối ưu chung. Lượt người dùng, phản hồi mô hình, lần gọi API, lần gọi công cụ và vòng lặp tác tử đo các sự kiện khác nhau.
+
+Pi-pulse tự động chuyển giao phiên trước giới hạn phản hồi mà được báo cáo của nhà cung cấp. Pi-capsule tạo checkpoint nén cho một số mô hình \cite{pulse,capsule}. Hai cơ chế cung cấp ranh giới chuyển giao thực tế. Chúng chưa chứng minh lợi ích tổng quát của việc làm mới phiên. Hỗ trợ nhiều nhà cung cấp là mục tiêu kỹ thuật. Khả năng chuyển chính sách sang mô hình chưa xuất hiện trong thử nghiệm là tuyên bố thực nghiệm riêng.
+
+Câu hỏi nghiên cứu: \emph{Bộ điều khiển nhẹ, không phụ thuộc vào nội bộ mô hình, có thể chọn can thiệp ngữ cảnh lặp lại để giảm chi phí và bảo toàn hành vi phần mềm hay không?} Nghiên cứu kiểm tra yêu cầu hiện tại và yêu cầu đã được kiểm chứng còn hiệu lực. Phạm vi hẹp hơn việc phát minh bộ nhớ tác tử hoặc dự báo thất bại. Ba đóng góp dự kiến gồm: (i) đề cương dài hạn với nhánh ghép cặp và hạch toán cache, (ii) chính sách chọn hành động có ràng buộc hồi quy và cơ chế không can thiệp khi thiếu bằng chứng, (iii) thí nghiệm nhân tố về biểu diễn ngữ cảnh và định danh phiên khi được hỗ trợ. Chính sách chỉ dùng đặc trưng quan sát được. Đây là các đóng góp dự kiến. Cần hoàn tất kiểm tra tài liệu và thực nghiệm để xác lập tính mới và kết quả.
+
+\section{Phương pháp khảo sát và tình trạng bằng chứng}
+Khảo sát Exa yêu cầu 108 vị trí kết quả ứng viên trong 15 truy vấn ngữ nghĩa. Các truy vấn bao phủ can thiệp tại tầng thực thi, quản lý ngữ cảnh, chuyển giao và phương pháp quyết định nhân quả. Con số này không phải số bài báo duy nhất đã sàng lọc hoặc đọc toàn văn. Khảo sát loại bản ghi trùng, bản sao và một kết quả sau mốc khảo sát. Khảo sát đọc một số tóm tắt và trích đoạn có giới hạn.
+
+Tìm kiếm web tiếp theo truy xuất nguồn gốc về che quan sát, giám sát theo giá trị can thiệp, FailFast--RestartSmart và PAIR. Trang tác giả hoặc chỉ mục hỗ trợ đối chiếu một số bản ghi mới. Một số trang gốc không truy cập được, nên các bản ghi này còn tạm thời. Kiểm tra mã dự án dựa trên commit cố định. Chưa chạy thử nghiệm trực tiếp.
+
+Yêu cầu Deep Research gửi tới Consensus nhằm khảo sát và xác minh thư mục học thuật. Consensus từ chối vì tài khoản không đủ hạn mức miễn phí trong tháng. Báo cáo không sử dụng bản ghi hay kết quả tổng hợp từ Consensus. Do đó, báo cáo không tuyên bố đã hoàn tất khảo sát trên hai cơ sở dữ liệu. Mốc khảo sát là 29/11/2026. Ghi nhận bổ sung sau mốc này như sửa đổi đề cương. Xem arXiv là preprint nếu chưa xác nhận trạng thái xuất bản. Không tính hiệu ứng gộp vì tải công việc, chi phí và can thiệp khác nhau.
+
+Tổng quan chính thức cần ghi truy vấn, thời điểm, phiên bản, khóa loại trùng, quyết định sàng lọc và chuỗi trích dẫn hai chiều. Đưa vào công trình thực nghiệm hoặc phương pháp luận về ngữ cảnh, phục hồi, tiếp quản, điều khiển tầng thực thi hoặc đánh giá phần mềm dài hạn. Yêu cầu nguồn gốc truy vết được. Loại tuyên bố quảng cáo không có đánh giá khỏi bằng chứng khoa học. Chỉ dùng triển khai thực tiễn để tham khảo thiết kế. Người đánh giá thứ hai hoặc kiểm tra độc lập cần đối chiếu dữ liệu thư mục chưa chắc chắn và số liệu từ bảng gốc. Không tìm thấy bài tương ứng không chứng minh tính tiên phong.
+
+\section{Công trình liên quan và khoảng trống nghiên cứu}
+\subsection{Suy giảm ngữ cảnh và nén}
+Lịch sử tương tác dài làm tăng chi phí. Độ dài không xác định nguyên nhân suy giảm hiệu suất. Nghiên cứu hội thoại nhiều lượt tạo cơ sở để kiểm tra yêu cầu tăng dần \cite{lost}. Lindenbauer và cộng sự báo cáo rằng che quan sát cũ có thể giảm khoảng một nửa chi phí so với tác tử không chỉnh sửa \cite{complexity}. Trong thí nghiệm của họ, cách che quan sát cạnh tranh với tóm tắt.
+
+Vì vậy, cần dùng che quan sát không qua LLM làm đối chứng. Context as a Tool, AutoCompact và SWE-MEM nghiên cứu thao tác ngữ cảnh học được \cite{contexttool,autocompact,swemem}. StateComp nghiên cứu thời điểm thay lịch sử \cite{statecomp}. CliffCompaction nén mà không viết lại để giảm sai lệch và chi phí \cite{cliff}. Lịch nén cố định mới không đủ để tạo đóng góp khoa học.
+
+PAIR dùng nhánh tiếp tục phản thực ghép cặp để nhận biết thiệt hại do nén và điều chỉnh prompt có cấu trúc \cite{pair}. Compact-Bench so sánh nhánh giữ toàn bộ lịch sử với nhánh chỉ giữ tóm tắt \cite{compactbench}. Công trình ghi nhận thiệt hại khác nhau giữa các nhiệm vụ và mất nhiều chi tiết lặp lại. Các công trình này đã nghiên cứu phân nhánh và bảo toàn có cấu trúc. Câu hỏi còn mở là dùng bằng chứng đó để \emph{chọn hành động trực tuyến lặp lại} trong khi bảo toàn hành vi phần mềm kiểm chứng được.
+
+\subsection{Khởi động lại và giá trị can thiệp}
+FailFast--RestartSmart dự đoán thất bại cuối cùng từ phần đầu quỹ đạo quan sát được \cite{failfast}. Phương pháp cung cấp diff của lần chạy bị ngắt cho lần chạy mới cùng mô hình. Tác giả báo cáo tiết kiệm 14,6--20,4\% token thực thi ở tỷ lệ dương tính giả mục tiêu 5\%. Cấu hình phục hồi tích cực hơn tăng tỷ lệ giải quyết của Qwen3.6-27B từ 66,6\% lên 71,8\%. Hai kết quả thuộc các cấu hình khác nhau. Tỷ lệ giải quyết tăng không đồng nghĩa chi phí giảm đồng thời. Cadence điều chỉnh giám sát và hướng dẫn sửa lỗi cục bộ \cite{cadence}.
+
+Nhiều công trình cung cấp bằng chứng phản đối khởi động lại thiếu chọn lọc. Continue or Restart? báo cáo khả năng phân biệt kết quả sớm trong cùng nhiệm vụ gần mức ngẫu nhiên \cite{continue}. Tiếp tục không gián đoạn thường tốt hơn khởi động lại từ đầu với cùng ngân sách token. Vì vậy, cần kiểm soát độ khó nhiệm vụ, không chỉ dự báo thất bại tổng hợp. Calibration Is Not Control phân biệt độ hữu dụng can thiệp và rủi ro thất bại \cite{calibration}.
+
+Monitor Accuracy Isn't the Answer nghiên cứu điều kiện đủ cho quyết định và cơ chế không quyết định khi thiếu bằng chứng \cite{monitor}. Causal Intervention Router dùng so sánh phục hồi ghép cặp để chọn can thiệp \cite{cir}. RippleCP đo lợi ích bố trí checkpoint để phục hồi lỗi sau này \cite{ripple}. Lợi ích can thiệp và phân nhánh ghép cặp không phải đóng góp mới độc lập. Đề xuất áp dụng chúng cho các can thiệp và kết quả phần mềm dài hạn khác.
+
+\subsection{Chuyển giao và khả năng di chuyển giữa mô hình}
+Handoff Debt so sánh tiếp quản bằng kho mã, trace thô, tóm tắt và ghi chú có cấu trúc \cite{debt}. Ngữ cảnh thừa kế giảm công sức khám phá lại. Ảnh hưởng đến tỷ lệ thành công phụ thuộc mô hình kế nhiệm. The Handoff Tax cho thấy hướng chuyển giao và thông tin thừa kế có thể ảnh hưởng chất lượng và chi phí \cite{tax}. New Model, Old Habits nghiên cứu truyền hành vi qua lịch sử \cite{habits}. Chuyển mô hình khác với làm mới phiên. Thí nghiệm chính giữ nguyên mô hình trong mỗi đối chiếu ghép cặp. Di chuyển giữa mô hình là mở rộng tùy chọn.
+
+\subsection{Kinh tế bộ nhớ đệm và yêu cầu tiến hóa}
+Context Has a Price báo cáo rằng loại quan sát có thể giảm chi phí khi không có ưu đãi cache \cite{price}. Cách này có thể tăng chi phí khi đầu vào cache rẻ hơn nhiều. Prompt ngắn hơn không phải lúc nào cũng rẻ hơn. Đo tái sử dụng cache, lần gọi tóm tắt và công sức khám phá lại sau khi làm mới. FeatureArc và FeatureLoop nghiên cứu tính năng tiến hóa và kiểm tra tích lũy \cite{featurearc,featureloop}. SlopCodeBench đánh giá suy thoái cấu trúc qua nhiều lần mở rộng \cite{slop}. SWE-Shift đánh giá thay đổi trong quá trình thực thi \cite{shift}. Các benchmark này hỗ trợ đánh giá vượt ra ngoài kết quả cuối của một bug.
+
+\begin{table*}[t]
+\caption{Công trình tiêu biểu và hàm ý đối với đóng góp đề xuất}
+\label{tab:prior}\centering\footnotesize
+\begin{tabularx}{\textwidth}{@{}p{0.23\textwidth}p{0.31\textwidth}X@{}}\toprule
+\textbf{Nhóm nghiên cứu} & \textbf{Đóng góp đã có} & \textbf{Điểm CARE cần phân biệt}\\\midrule
+Che quan sát / nén học được \cite{complexity,contexttool,autocompact,swemem,statecomp,cliff} & Chiến lược đơn giản và học được để loại bỏ hoặc thay thế ngữ cảnh. & Dùng làm đối chứng đã tinh chỉnh. Không tuyên bố nén thích ứng hay checkpoint không viết lại là mới.\\
+PAIR / Compact-Bench \cite{pair,compactbench} & Thí nghiệm nhánh tiếp tục ghép cặp và đo thiệt hại nén. & Học chính sách trên nhiều loại can thiệp và đánh giá tiến cứu các quyết định lặp lại.\\
+FailFast / Continue or Restart? / Cadence \cite{failfast,continue,cadence} & Dự báo thất bại sớm, khởi động lại, bằng chứng âm và hướng dẫn thích ứng. & So sánh cùng ngân sách còn lại. Tách tín hiệu nội nhiệm vụ khỏi độ khó giữa nhiệm vụ.\\
+Giá trị can thiệp / phục hồi / RippleCP \cite{calibration,monitor,cir,ripple} & Lợi ích theo quyết định, từ chối quyết định, định tuyến phục hồi, bố trí checkpoint. & Xem lý thuyết là tiền lệ. Tập trung hành vi phần mềm thực thi được và điều khiển vòng đời có xét cache.\\
+Handoff Debt / Handoff Tax / DASH \cite{debt,tax,habits} & Biểu diễn tiếp quản, khám phá lại, hướng đổi mô hình và hành vi do lịch sử. & Giữ mô hình kế nhiệm cố định trong nghiên cứu chính. Đo mất trạng thái và gánh nặng phục hồi.\\
+Chi phí cache / benchmark tiến hóa \cite{price,featurearc,featureloop,slop,shift} & Kinh tế can thiệp phụ thuộc giá và kết quả phần mềm dài hạn. & Đánh giá đồng thời hồi quy tích lũy và chi phí thực, không chỉ độ dài prompt hay tỷ lệ giải quyết cuối.\\\bottomrule
+\end{tabularx}
+\end{table*}
+
+\subsection{Khoảng trống và khả năng bác bỏ}
+Bảng~\ref{tab:prior} tóm tắt giao điểm với công trình trước. Khoảng trống ứng viên là đánh giá tái lập về \emph{làm mới phiên lặp lại có xét cache và ràng buộc hồi quy} khi yêu cầu thay đổi. Khoảng trống không phải một ngưỡng handoff chung. Câu hỏi phụ là định danh phiên của nhà cung cấp có ảnh hưởng độc lập với ngữ cảnh hay không. Cần khảo sát thêm StateHarness và StateTape \cite{stateharness,statetape}. Nghiên cứu trạng thái dự án và vòng đời bằng chứng có thể thu hẹp khoảng trống. Khoảng trống còn tạm thời. Nếu công trình trước đã xử lý cùng mục tiêu và đối chứng, chuyển sang nghiên cứu tái lập so sánh hoặc kết quả âm.
+
+\section{Câu hỏi và giả thuyết nghiên cứu}
+\begin{table}[t]
+\caption{Câu hỏi đăng ký trước và giả thuyết có thể bác bỏ (đề xuất)}
+\label{tab:rq}\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}p{0.13\columnwidth}X@{}}\toprule
+\textbf{ID} & \textbf{Câu hỏi và giả thuyết}\\\midrule
+RQ1 / H1 & Làm mới có lợi tại một số trạng thái đủ điều kiện không? Các nhánh ghép cặp cho thấy lợi ích khác biệt có thể tái lập ở cùng ngân sách còn lại.\\
+RQ2 / H2 & Đặc trưng runtime dự báo lợi ích vượt ngoài độ khó và áp lực token không? Chính sách trên tập giữ lại vượt đối chứng chỉ dùng nhiệm vụ và ngưỡng.\\
+RQ3 / H3 & Quyết định lặp lại có giảm chi phí mà không gây hồi quy quá mức không? CARE đạt biên không thua kém định trước về thành công và bảo toàn.\\
+RQ4 / H4 & Yếu tố nào tạo tác động? Biểu diễn ngữ cảnh, chế độ cache và định danh phiên có ảnh hưởng tách biệt hoặc tương tác khi kiểm soát được.\\
+RQ5 / H5 & Chính sách chuyển giao được không? Hiệu suất cạnh tranh trên họ mô hình chưa từng thấy, không tinh chỉnh miền đích.\\\bottomrule
+\end{tabularx}
+\end{table}
+Bảng~\ref{tab:rq} liệt kê giả thuyết, không phải kết quả đã xác lập. H1 có thể sai nếu mất trạng thái và chi phí cache vượt lợi ích. H2 có thể sai nếu đặc trưng chỉ phản ánh độ khó nhiệm vụ. H5 chỉ áp dụng cho các họ mô hình và endpoint được đánh giá. Kết quả âm có thể đóng góp khoa học nếu nghiên cứu có đủ đơn vị độc lập, đối chứng hợp lệ và khoảng bất định đủ hẹp.
+
+\section{Phát biểu bài toán}
+Giả sử nhiệm vụ gồm các yêu cầu có thứ tự $r_1,\dots,r_K$. Tại ranh giới $t$, trạng thái quan sát là $x_t=(h_t,w_t,g_t,e_t,b_t,m_t)$. Các biến lần lượt là lịch sử hiển thị, thư mục làm việc, mục tiêu và yêu cầu còn hiệu lực, bằng chứng đã kiểm chứng, ngân sách còn lại và dữ liệu tầng thực thi. Bộ điều khiển không truy cập trạng thái ẩn của mô hình hoặc nhà cung cấp. Tập hành động là $\mathcal{A}=\{c,p,k,n\}$.
+
+Các hành động lần lượt là tiếp tục, che quan sát, nén tại chỗ và làm mới có bảo toàn trạng thái. Khởi động lại từ đầu đặt lại thư mục làm việc. Đây là đối chứng tùy chọn riêng. Năng lực nhà cung cấp và an toàn vòng đời giới hạn các hành động.
+
+Với chính sách tiếp tục cố định $\rho$ và ngân sách còn lại $B$, định nghĩa
+\begin{equation}
+Q_a(x_t,B;\rho)=\E[U(Y)\mid x_t,\operatorname{do}(a),B,\rho],
+\end{equation}
+trong đó $Y$ gồm thành công, hồi quy, chi phí và các kết quả khác. Lợi ích cục bộ so với tiếp tục là
+\begin{equation}
+\Delta_a(x_t,B)=Q_a(x_t,B;\rho)-Q_c(x_t,B;\rho).
+\label{eq:adv}
+\end{equation}
+Đây là chênh lệch kỳ vọng qua các nhánh ngẫu nhiên. Một nhánh đơn lẻ không xác định giá trị này. Lợi ích cục bộ dương dưới chính sách tiếp tục cố định không bảo đảm chính sách lặp lại tốt. Đánh giá chính sách lặp lại từ đầu đến cuối. Khi khảo sát, có thể dùng độ hữu dụng chuẩn hóa $U=S-\lambda C-\mu R$. Cố định trọng số trước kiểm tra trên tập giữ lại. Mục tiêu chính là tối ưu có ràng buộc:
+\begin{align}
+\min_{\pi}\quad &\E[C_\pi] \\
+\mathrm{s.t.}\quad &S_\pi-S_0\geq-\epsilon,\quad
+ R_\pi-R_0\leq\delta, \label{eq:constraint}\\
+& a_t\in\mathcal{A}_{\rm safe}(x_t),\quad C_\pi\leq B_0.
+\end{align}
+$S_0,R_0$ tương ứng chính sách tham chiếu đã tinh chỉnh. $\epsilon,\delta$ là biên không thua kém phù hợp ứng dụng. Xác định biên sau thí điểm và trước đánh giá xác nhận. Dự trù chi phí thận trọng trước mỗi lần gọi API. Xử lý rõ trường hợp không biết mức sử dụng. Giao thức lấy mẫu xác định tập nhiệm vụ và trạng thái đủ điều kiện để suy luận.
+
+\subsection{Định nghĩa kết quả và chi phí}
+Với giai đoạn $j$, gọi $A_j$ là tập yêu cầu còn hiệu lực và $v_{ij}$ là kết quả của bộ kiểm chứng ẩn đối với yêu cầu $i$ cuối giai đoạn $j$. Thành công giai đoạn:
+\begin{equation}
+S_j=\prod_{i\in A_j} v_{ij}.
+\end{equation}
+Thành công cuối là $S_K$. Báo cáo riêng thành công trung bình theo giai đoạn. Bảo toàn hành vi đã đạt chỉ xét yêu cầu còn hiệu lực và đã đạt ở giai đoạn trước: $P_j=\{i\in A_j\cap A_{j-1}:v_{i,j-1}=1\}$. Hồi quy ở giai đoạn $j$ là
+\begin{equation}
+R_j=\frac{\sum_{i\in P_j}(1-v_{ij})}{|P_j|},\quad |P_j|>0.
+\end{equation}
+Mẫu số rỗng không đồng nghĩa hồi quy bằng 0. Báo cáo tử số và mẫu số. Hạch toán riêng yêu cầu chủ ý bị thay thế. Báo cáo cả ước lượng tổng hợp và ước lượng theo nhiệm vụ để thể hiện ảnh hưởng của nhiệm vụ dài.
+
+Với request $l$, sử dụng các nhóm token tính phí không chồng lặp $u_l$ (đầu vào chưa cache), $r_l$ (đọc cache), $w_l$ (ghi cache nếu tính phí riêng) và $o_l$ (đầu ra gồm reasoning tính phí nếu có). Với đơn giá theo triệu token tại thời điểm xác định, chi phí là
+\begin{equation}
+C=\sum_l\frac{p_u u_l+p_r r_l+p_w w_l+p_o o_l}{10^6}+C_{\rm other}.
+\label{eq:cost}
+\end{equation}
+Tổng gồm mọi lần gọi để tóm tắt, giám sát, thử lại và tiếp tục. $C_{\rm other}$ gồm phí cố định theo lần gọi hoặc công cụ. Không tính phí hai lần. Nếu thiếu nhóm mức sử dụng, đánh dấu chi phí là ước tính và phân tích dải giá cache. Báo cáo thời gian, token tính phí, chi phí trên mỗi thành công $\sum C/\sum S_K$, chi phí và tỷ lệ thành công không điều kiện. Tỷ số không xác định nếu không có nhiệm vụ thành công.
+
+\section{Kiến trúc CARE đề xuất}
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[node distance=3mm, every node/.style={font=\footnotesize}, box/.style={draw,rounded corners=1pt,align=center,minimum width=0.91\columnwidth,minimum height=8mm}, arr/.style={-{Stealth[length=2mm]}}]
+\node[box] (obs) {Bộ thích nghi runtime và luồng sự kiện\\ \scriptsize usage, công cụ, workspace, mốc tiến độ, ngân sách};
+\node[box,below=of obs] (features) {Trích xuất đặc trưng chuẩn hóa\\ \scriptsize giữ thông tin thiếu và nguồn gốc};
+\node[box,below=of features] (value) {Ước lượng giá trị hành động và độ bất định};
+\node[box,below=of value] (gate) {Giới hạn cứng, ràng buộc rủi ro, từ chối};
+\node[box,below=of gate] (act) {Tiếp tục / che / nén / làm mới};
+\node[box,below=of act] (check) {Chuyển giao giao dịch và xác minh trạng thái};
+\draw[arr] (obs)--(features);\draw[arr] (features)--(value);\draw[arr] (value)--(gate);\draw[arr] (gate)--(act);\draw[arr] (act)--(check);
+\end{tikzpicture}
+\caption{Bộ điều khiển đề xuất. Chỉ checkpoint/chuyển giao khi hành động yêu cầu. Giới hạn cứng có ưu tiên cao hơn chính sách học được.}
+\label{fig:arch}
+\end{figure}
+Hình~\ref{fig:arch} tách bộ thích nghi, quan sát, học và chuyển giao. Bộ thích nghi khai báo dung lượng ngữ cảnh, phần dự trữ đầu ra, nén gốc, ngữ nghĩa định danh phiên, dữ liệu cache, giá, giới hạn phản hồi có tài liệu và năng lực thiếu. Không biết không đồng nghĩa bằng 0. Không tự dùng giới hạn của nhà cung cấp khác. Loại hành động không hỗ trợ. Dùng chế độ tư vấn thận trọng khi chưa biết giới hạn cứng. Phân biệt lượt người dùng, phản hồi đã lưu, lần gọi API kể cả thử lại và lần thực thi công cụ hoàn tất.
+
+\subsection{Đặc trưng và học chính sách}
+Chỉ dùng thông tin quan sát được trước can thiệp. Đặc trưng ứng viên gồm tỷ lệ lấp đầy ngữ cảnh chuẩn hóa, tốc độ tăng ngữ cảnh và ngân sách còn lại. Các đặc trưng khác gồm lặp thao tác công cụ, lỗi lặp, tiến độ kiểm thử hiển thị, thay đổi và đọc lại tệp, trạng thái giai đoạn và mục tiêu. Ghi tỷ lệ cache hit nếu có, tuổi checkpoint và số lần can thiệp. Không dùng kiểm thử ẩn làm đặc trưng. Ghi rõ dữ liệu thiếu. Không dùng tên mô hình trong thí nghiệm chuyển giao chính. Kiểm thử công khai có thể phản ánh tiến độ, nhưng có thể thiếu hoặc gây hiểu nhầm.
+
+Bắt đầu bằng bộ điều khiển ngưỡng tất định và bộ ước lượng tuyến tính có điều chuẩn cho mỗi hành động. Mô hình cây tăng cường nông là đối chứng tùy chọn. Dùng dữ liệu nhánh ghép cặp để học $\widehat{Q}_a$ hoặc các mô hình riêng cho chi phí, thành công và hồi quy. Chia tập huấn luyện và xác thực theo nhóm. Quy tắc quyết định có xét bất định là
+\begin{equation}
+ a^*=\arg\max_{a\in\mathcal{A}_{\rm safe}}\widehat{Q}_a(x_t),
+\end{equation}
+Chỉ can thiệp nếu $a^*\ne c$ và cận tin cậy dưới của lợi ích vượt biên chuyển đổi dương đã chọn trên tập xác thực. Rủi ro thành công và hồi quy dự đoán phải đáp ứng ràng buộc. Nếu không thể ước lượng bất định đáng tin cậy, tiếp tục hoặc thực hiện bảo trì bắt buộc. Giới hạn cứng có thể buộc làm mới an toàn hoặc dừng. Không tính đó là quyết định học được. Dùng khoảng chờ và tiến độ tối thiểu giữa các lần làm mới tùy ý để tránh can thiệp lặp không cần thiết. Coi cận bất định là heuristic vận hành nếu chưa hiệu chuẩn chính thức. Kiểm tra không thua kém ở cấp quần thể bằng đánh giá tiến cứu.
+
+\subsection{Checkpoint lai và an toàn vòng đời}
+Giữ trạng thái có thẩm quyền bên ngoài tóm tắt mô hình. Checkpoint lưu yêu cầu còn hiệu lực, phạm vi được phép, snapshot thư mục làm việc và commit cơ sở. Lưu sổ công cụ bất biến, gồm trạng thái hoàn tất và hiệu ứng chưa rõ. Lưu kết quả kiểm thử có thời điểm và hash thư mục làm việc, trạng thái mục tiêu và todo, ngân sách còn lại, tham chiếu bằng chứng gốc. Ghi chú ngữ nghĩa lưu lý do, giả thuyết, bất định và bước tiếp theo. Liên kết ghi chú với bằng chứng. Tạo lại tóm tắt từ bằng chứng gốc thay vì nén tóm tắt nhiều lần. Đánh dấu tuyên bố chưa kiểm chứng. Loại bí mật trước khi gửi transcript để tóm tắt, lưu hoặc công bố.
+
+Giao dịch chuyển giao gồm sáu bước: chuẩn bị, đưa về trạng thái yên, kiểm tra, tạo phiên thay thế, xác nhận quyền sở hữu và tiếp tục. Chặn tác động mới trong quá trình chuyển giao. Không ngắt công cụ đang chạy chỉ để đạt giới hạn lượt. Từ chối snapshot lỗi thời, thông điệp người dùng đang chờ, năng lực đích thiếu hoặc trạng thái nguồn thay đổi. Giữ khả năng phục hồi phiên nguồn. Chặn quyền tiếp tục của phiên nguồn sau khi chuyển quyền.
+
+Đối soát tác động bên ngoài chưa rõ thay vì chạy lại. Checkpoint không cấp quyền mới. Xem lịch sử là dữ liệu không đáng tin. Hiệu ứng bên ngoài đúng một lần cần công cụ có tính idempotent và cơ chế điều phối bền vững. Không thể cam kết nếu thiếu các điều kiện đó.
+
+\section{Thiết kế thực nghiệm}
+\subsection{Tải công việc và mô hình}
+Dùng benchmark yêu cầu tiến hóa có phiên bản làm tải chính, ví dụ FeatureArc hoặc EvoCode-Bench \cite{featurearc,evocode}. Kiểm tra truy cập, giấy phép và khả năng tái lập kiểm thử trước. Dùng SWE-bench Verified làm tải phụ một vấn đề \cite{swebench}. SlopCodeBench cung cấp chỉ số bảo trì tùy chọn. SWE-Shift kiểm tra thay đổi môi trường. Chọn nhiệm vụ đại diện trước khi quan sát kết quả can thiệp. Bao gồm quỹ đạo ngắn và dài từ nhiều kho mã và ngôn ngữ. Cố định prompt, phụ thuộc, công cụ và kiểm thử. Khai báo yêu cầu còn hiệu lực và quy tắc thay thế trước đánh giá.
+
+Dùng ít nhất hai họ mô hình cho thí điểm. Mở rộng nhiều họ trọng số mở và đóng để xác nhận. Cố định phiên bản mô hình, endpoint, cấu hình suy luận, ngân sách reasoning và commit harness. Khác biệt công cụ có thể gây nhiễu so sánh mô hình. Đánh giá họ chưa thấy mà không hiệu chuẩn cho tuyên bố chuyển giao nghiêm ngặt. Báo cáo riêng hiệu chuẩn trên đích. Kiểm tra định danh mô hình và giới hạn token tại thời điểm chạy.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\footnotesize, node distance=4mm, box/.style={draw,rounded corners=1pt,align=center,minimum height=8mm}, a/.style={-{Stealth[length=2mm]}}]
+\node[box,minimum width=0.90\columnwidth] (prefix) {Quỹ đạo cha chung tại ranh giới hợp lệ};
+\node[box,below=of prefix,minimum width=0.90\columnwidth] (snap) {Snapshot cố định: lịch sử, workspace, ngân sách};
+\node[box,below=7mm of snap,minimum width=23mm] (k) {Nén};
+\node[box,left=2mm of k,minimum width=23mm] (c) {Tiếp tục};
+\node[box,right=2mm of k,minimum width=23mm] (n) {Làm mới};
+\node[box,below=8mm of k,minimum width=0.90\columnwidth] (eval) {Chạy các nhánh cô lập và đánh giá ẩn};
+\draw[a] (prefix)--(snap);\draw[a] (snap.south)--(c.north);\draw[a] (snap.south)--(k.north);\draw[a] (snap.south)--(n.north);\draw[a] (c.south)--(eval.north west);\draw[a] (k.south)--(eval.north);\draw[a] (n.south)--(eval.north east);
+\end{tikzpicture}
+\caption{Phân nhánh ghép cặp ước lượng giá trị can thiệp cục bộ. Lặp các nhánh ngẫu nhiên. Dùng quỹ đạo đầy đủ tiến cứu để đánh giá chính sách. Che quan sát là nhánh xác nhận bổ sung.}
+\label{fig:fork}
+\end{figure}
+
+\subsection{Đề cương tiếp tục ghép cặp}
+Khai báo trước ranh giới an toàn, ví dụ sau chỉnh sửa mã, có kết quả kiểm chứng hoặc một mốc gọi mô hình cố định. Đóng băng thư mục làm việc, gồm tệp chưa theo dõi và quyền tệp. Đóng băng lịch sử hiển thị, công cụ, trạng thái bộ điều khiển và sổ ngân sách. Lấy nhiều quỹ đạo cha trên mỗi nhiệm vụ để tách độ khó khỏi ảnh hưởng lần chạy. Cô lập nhánh trong container hoặc snapshot tương đương. Cấm tác động bên ngoài trực tiếp trong thí nghiệm.
+
+Khôi phục và kiểm tra hash thư mục làm việc và bất biến tầng thực thi. Dùng cùng mô hình, nhiệm vụ gốc, prompt và ngân sách nhánh. Ngẫu nhiên hóa thứ tự chạy và lặp độc lập. Không giả định có thể sao chép seed hoặc trạng thái ẩn của nhà cung cấp. Hình~\ref{fig:fork} minh họa các nhánh thí điểm. Dùng cùng lịch đánh giá cho mọi điều kiện, kể cả thất bại và hết ngân sách.
+
+Để tạo nhãn hành động cục bộ, áp dụng một can thiệp rồi dùng chính sách tiếp tục cố định. Khi đánh giá trực tuyến, bắt đầu mọi chính sách từ nhiệm vụ sạch. Cho phép quyết định lặp lại trong cùng ngân sách tổng. Không báo cáo kết quả riêng phần nhánh như lợi ích đầu cuối. Nếu lịch sử đầy đủ không vừa ngữ cảnh tại ranh giới, đánh dấu nhánh này không khả thi. Không âm thầm nén nhánh đối chứng.
+
+\begin{table}[t]
+\caption{Thí nghiệm nhân tố: ngữ cảnh hiển thị và định tuyến phiên}
+\label{tab:factor}\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}p{0.25\columnwidth}XX@{}}\toprule
+\textbf{Affinity} & \textbf{Lịch sử đầy đủ} & \textbf{Cùng trạng thái nén}\\\midrule
+Tái sử dụng & A: Tiếp tục & B: Nén tại chỗ\\
+Mới & C: Chỉ đổi định danh & D: Làm mới đầy đủ\\\bottomrule
+\end{tabularx}
+\end{table}
+\subsection{Tách nhân tố ngữ cảnh và định danh}
+Bảng~\ref{tab:factor} quy định bốn ô. B và D dùng cùng biểu diễn nén. A và C dùng cùng lịch sử hiển thị đầy đủ. B--A đo tương phản biểu diễn với định danh được tái sử dụng. D--B đo tương phản định danh với biểu diễn nén.
+
+C--A đo tương phản định danh với lịch sử đầy đủ. D--C đo tương phản biểu diễn với định danh mới. Chênh lệch của các chênh lệch đo tương tác. Đo hành vi cache vì cache có thể là biến trung gian. UUID Pi không chứng minh độc lập phía nhà cung cấp.
+
+Lịch sử máy chủ không quan sát được hoặc tái chèn không tương thích có thể khiến một số ô không khả thi. Đánh dấu các ô không hỗ trợ và giới hạn suy luận. Với endpoint phi trạng thái, định danh phiên có thể chỉ ảnh hưởng định tuyến và cache. Báo cáo khả năng này.
+
+\subsection{Chính sách đối chứng}
+So sánh quản lý ngữ cảnh gốc, làm mới theo số phản hồi cố định đã tinh chỉnh, làm mới theo áp lực ngữ cảnh đã tinh chỉnh, che quan sát, nén có cấu trúc và can thiệp ngẫu nhiên cùng tần suất. Dùng bộ dự báo rủi ro thất bại có cùng đặc trưng và năng lực như CARE. Thêm bộ dự báo chỉ dùng thông tin nhiệm vụ. Hai đối chứng tách ảnh hưởng của nhãn giá trị hành động. Nếu khả thi, thêm FailFast--RestartSmart và phương pháp bảo toàn cache. Ghi rõ mọi điều chỉnh.
+
+Bộ kiểm chứng chọn hành động tốt nhất bằng nhãn tương lai chỉ là cận trên lạc quan. Không triển khai bộ kiểm chứng này trong thực tế. Mọi nhánh tuân thủ giới hạn bắt buộc. Tinh chỉnh trên tập xác thực, không dùng tập giữ lại cuối. Tính chi phí và độ trễ tóm tắt trước khi thực thi nhánh.
+
+\subsection{Kiểm soát ngân sách và cache}
+Ngân sách chính là trần tiền cố định với giới hạn đầu ra và ngữ cảnh khai báo. Lặp dưới trần token bằng nhau để phân tích độ nhạy. Cùng số token không nhất thiết cùng chi phí. Ghi đọc và ghi cache, số lần gọi, mức dùng bộ tóm tắt, chi phí công cụ và thời gian. Ngẫu nhiên hóa hoặc cô lập hiệu ứng cache dùng chung tiền tố. Dùng chính sách làm nóng cache giống nhau nếu hỗ trợ. Tránh chạy nhánh ghép cặp đồng thời dùng chung tiền tố cache, trừ khi đó là điều kiện triển khai cần đánh giá. Tách chi phí đo thực tế và mô phỏng theo giá. Báo cáo giả định cache lạnh và nóng. Đo chi phí sau can thiệp và công sức khám phá lại bên cạnh tổng chi phí.
+
+\section{Đánh giá và phân tích thống kê}
+\subsection{Chỉ số chính và phụ}
+Kết quả chính gồm thành công cuối với mọi yêu cầu còn hiệu lực, hồi quy hành vi đã đạt và chi phí đầu cuối trung bình. Báo cáo hành vi theo giai đoạn và khoảng tin cậy. Kết quả phụ gồm token theo nhóm tính phí, độ trễ, số can thiệp, thao tác công cụ lặp, tác động trùng, độ đầy đủ checkpoint và công sức phục hồi. Đo khả năng bảo trì khi benchmark cung cấp chỉ số đã kiểm chứng.
+
+Tại ranh giới ghép cặp, báo cáo cứu thành công (tiếp tục thất bại, can thiệp thành công) và gây hại (tiếp tục thành công, can thiệp thất bại). Các nhánh lấy mẫu độc lập. Diễn giải kết quả chung theo cách lấy mẫu đó. Không suy luận hiệu ứng nhân quả tất định của từng lần chạy từ một cặp.
+
+\subsection{Phân chia dữ liệu, bất định và suy luận}
+Chia theo kho mã hoặc nhiệm vụ trước khi khớp mô hình. Giữ quỹ đạo cha, ranh giới và lần lặp liên quan trong cùng tập. Dùng xác thực lồng nhau theo nhóm để tinh chỉnh và tập giữ lại theo nhóm để ước lượng cuối. Báo cáo tương phản trung bình ghép cặp, khoảng bootstrap theo cụm nhiệm vụ hoặc kho mã, và phân bố lợi ích cục bộ. Không coi nhiều ranh giới của một nhiệm vụ là mẫu độc lập. So sánh khả năng dự báo trong cùng nhiệm vụ với đối chứng chỉ dùng thông tin nhiệm vụ và ngẫu nhiên cùng tần suất. Báo cáo hiệu chuẩn và độ tiếc nuối chính sách trên nhánh giữ lại, cùng giới hạn do số mẫu hữu hạn.
+
+Với phương trình~\eqref{eq:constraint}, dùng cận tin cậy một phía để kiểm tra không thua kém. Khai báo trước kế hoạch kiểm định theo họ hoặc phân cấp cho kết quả chính. Chỉ kết luận giảm chi phí nếu thành công và hồi quy đáp ứng biên. Báo cáo đường Pareto chi phí--thành công và chi phí--bảo toàn, không chỉ một điểm có trọng số. Nếu hết ngân sách hoặc công cụ lỗi, phân loại lần chạy theo quy tắc định trước. Không tùy ý bỏ thất bại.
+
+Báo cáo dữ liệu thiếu và số lần chạy hoàn tất. Dùng kho mã độc lập làm đơn vị bootstrap nếu đủ cụm. Nếu không, dùng ước lượng theo nhiệm vụ và ghi nhận phụ thuộc. Dùng ước lượng phương sai theo cụm từ thí điểm và hiệu ứng tối thiểu có ý nghĩa để chọn cỡ mẫu xác nhận. Báo cáo chưa có giá trị p hoặc kích thước hiệu ứng của CARE.
+
+\begin{table}[t]
+\caption{Thí điểm khả thi minh họa (chưa bảo đảm lực thống kê)}
+\label{tab:pilot}\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}Xr@{}}\toprule
+\textbf{Đại lượng thiết kế}&\textbf{Số lượng}\\\midrule
+Nhiệm vụ tiến hóa & 8\\
+Họ mô hình & 2\\
+Lần chạy cha mỗi nhiệm vụ/mô hình & 1\\
+Ranh giới hợp lệ mỗi lần chạy cha & 2\\
+Hành động (tiếp tục, nén, làm mới) & 3\\
+Lần lặp nhánh mỗi hành động & 2\\\midrule
+Lần chạy cha & 16\\
+Lần chạy nhánh (tối đa) & 192\\\bottomrule
+\end{tabularx}
+\end{table}
+\subsection{Thí điểm và tiêu chí chuyển giai đoạn}
+Bảng~\ref{tab:pilot} cung cấp thí điểm chi phí thấp minh họa. Tối đa 192 nhánh và 16 lần chạy cha nếu mỗi lần đạt cả hai ranh giới. Với giả định USD 0,50 mỗi lần chạy cha và USD 0,25 mỗi nhánh, chi phí API là USD 56 trước chi phí hạ tầng và lần chạy lỗi. Đây không phải báo giá nhà cung cấp. Phân tích phân biệt trong cùng nhiệm vụ cần ít nhất hai lần chạy cha mỗi nhiệm vụ. Bổ sung ở giai đoạn sau.
+
+Trước tiên dùng endpoint giả lập tất định để kiểm tra snapshot, hạch toán và an toàn vòng đời. Chỉ phát triển chính sách học được nếu lợi ích cục bộ khác nhau có thể tái lập và quan sát được chỉ số. Nếu tiếp tục tốt hơn, nghiên cứu kết quả âm. Nếu không điều khiển được định danh, chỉ nghiên cứu ngữ cảnh hiển thị. Nếu hồi quy chi phối, cải thiện độ chính xác checkpoint thay vì ép chính sách thắng.
+
+\section{Triển khai trong hệ sinh thái Pi}
+Implementation Pi-pulse đã khảo sát cố định XingchiAPI và mặc định 80 phản hồi assistant đã lưu \cite{pulse}. Tài liệu báo cáo giới hạn 100 phản hồi. Chưa tái lập giới hạn đó bằng chuỗi gọi trực tiếp đầy đủ. Implementation chờ công cụ hoàn tất, tạo checkpoint Markdown riêng tư, khôi phục trạng thái extension chọn lọc và chuyển quyền sở hữu mục tiêu. Extension Pi-capsule đã khảo sát dùng ngưỡng lấp đầy 30\% cho một số tổ hợp nhà cung cấp và mô hình, với dự trữ 70\% \cite{capsule}. Đây là hai cơ chế riêng. Đánh giá chỉ kiểm tra mã nguồn, chưa chạy lại kiểm thử độc lập.
+
+Giữ chính sách production trong Pi-pulse, sau bộ thích nghi năng lực và module quyết định thuần. Pi-capsule phân phối cấu hình và mặc định tái lập. Định nghĩa schema sự kiện có phiên bản cho nhiệm vụ, phiên, mô hình, nhà cung cấp, bộ đếm thông điệp và lần gọi, mức sử dụng, chi phí, kết quả công cụ, hash thư mục làm việc, giai đoạn yêu cầu và quyết định. Bắt đầu bằng bộ điều khiển chế độ quan sát chỉ ghi khuyến nghị, không thực thi.
+
+Dùng để kiểm tra dữ liệu và an toàn. Sau đó thêm bộ trích xuất trạng thái bất biến, loại bí mật tất định, giao dịch chuyển giao và kiểm tra khi tiếp tục. Invar có thể hỗ trợ kiểm tra hành vi. Cần xác thực khả năng làm bộ kiểm chứng bằng kiểm thử benchmark.
+
+Kho nghiên cứu cố định commit tầng thực thi. Kho chứa adapter benchmark, định nghĩa container, trình chạy phân nhánh, cấu hình can thiệp, trace đã loại thông tin nhạy cảm, script phân tích và mã bản thảo. Dùng ID nhiệm vụ và snapshot ổn định cho trace. Ghi mức sử dụng nhà cung cấp và hash của cấu hình, prompt. Chỉ công bố dữ liệu được giấy phép kho mã, điều khoản nhà cung cấp và quyền riêng tư cho phép. Trước đánh giá trực tiếp, kiểm tra hủy giao dịch, thay đổi nguồn, công cụ đang chờ, quyền sở hữu đồng thời, hết ngân sách và tác động bên ngoài chưa rõ.
+
+\section{Mối đe dọa đối với tính hợp lệ và phạm vi}
+\emph{Tính hợp lệ nội tại:} lần chạy dài có thể phản ánh nhiệm vụ khó thay vì suy giảm. Ghép tiền tố chung. Lấy nhiều lần chạy cha, kiểm soát ngân sách và so sánh với đặc trưng chỉ từ nhiệm vụ. Trạng thái phía nhà cung cấp và tính ngẫu nhiên hạn chế tái lập chính xác. Ghi mức tương đương quan sát được. Nhiễm cache có thể gây lệch so sánh chi phí. Thiếu trạng thái snapshot có thể gây nhiễu hiệu ứng can thiệp.
+
+\emph{Tính hợp lệ đo lường:} tiến độ kiểm thử hiển thị không chứng minh tính đúng ẩn. Kiểm thử bảo toàn chỉ bao phủ yêu cầu rõ ràng, đo được. Tác tử có thể vượt kiểm thử nhưng tạo kiến trúc kém. Đo khả năng bảo trì riêng với tính đúng. Tiết kiệm token không nhất thiết giảm chi phí. Áp dụng can thiệp của người dùng và yêu cầu thay đổi giống nhau theo hợp đồng benchmark.
+
+\emph{Tính hợp lệ ngoại tại:} harness cố định và nhiệm vụ chọn lọc không chứng minh tương thích phổ quát. Giữ lại toàn bộ kho mã và họ mô hình để đánh giá. Phân biệt chuyển giao không hiệu chuẩn và có hiệu chuẩn. Giá, giới hạn ngữ cảnh và mô hình có thể thay đổi. Cố định hoặc ghi thời điểm phiên bản. Lặp đối chiếu quan trọng khi thay đổi có liên quan. Giới hạn nhà cung cấp không phổ quát.
+
+\emph{Tính hợp lệ của bằng chứng:} nhiều nghiên cứu gần đây là preprint. Chỉ mục hoặc trang tác giả hỗ trợ đối chiếu một số bản ghi mới, nhưng không truy cập được trang gốc. Dữ liệu thư mục và kết quả số còn tạm thời. Hạn mức Consensus khiến xác minh trên cơ sở dữ liệu này chưa hoàn thành. Kiểm tra toàn bộ tài liệu tham khảo và cập nhật tổng quan hệ thống trước khi nộp bài. Báo cáo chưa chạy benchmark CARE hoặc suy luận thống kê gốc.
+
+\section{Lộ trình nghiên cứu và kết luận}
+Trước tiên, xác minh thư mục và đăng ký trước kết quả, tiêu chí loại, ngân sách, biên và quy tắc chia tập. Sau đó thêm dữ liệu quan sát tầng thực thi và kiểm tra tương đương nhánh. Chạy thí điểm, ước lượng cỡ mẫu và cố định bộ điều khiển. Giai đoạn xác nhận so sánh đối chứng đã tinh chỉnh, lặp quỹ đạo trực tuyến, loại trừ thành phần cache và biểu diễn, kiểm tra họ mô hình chưa thấy. Công bố script, cấu hình và dữ liệu đã loại thông tin nhạy cảm cùng bản thảo. Nếu bằng chứng hỗ trợ đóng góp, gửi tới nơi công bố nghiên cứu kỹ nghệ phần mềm thực nghiệm. Nếu không, báo cáo giới hạn của làm mới phiên thay vì tuyên bố quy luật chung.
+
+Phiên có thể thay thế nếu trạng thái liên quan nhiệm vụ được lưu bền vững và lợi ích đủ bù chi phí đổi ngữ cảnh. CARE tách yêu cầu kỹ thuật đó khỏi câu hỏi khoa học về \emph{khi nào} nên can thiệp. Đóng góp phụ thuộc hành vi, chi phí và khả năng chuyển giao đo được. Không phụ thuộc vào số lượt tối ưu định trước.
+\IEEEtriggeratref{14}
+\begin{thebibliography}{99}
+\bibitem{pulse} zhugez, ``Pi-pulse: Automatic session handoff,'' source and documentation, commit ea5cda18, 2026. [Online]. Available: \href{https://github.com/zhugez/Pi-pulse/blob/ea5cda18db5d925bc9a737c3e07ea603c12db3c5/docs/session-handoff.md}{GitHub documentation}; \href{https://github.com/zhugez/Pi-pulse/blob/ea5cda18db5d925bc9a737c3e07ea603c12db3c5/extensions/session-handoff/index.ts}{implementation}.
+\bibitem{capsule} zhugez, ``Pi-capsule: Compact checkpoints,'' source, commit f43c1a64, 2026. [Online]. Available: \href{https://github.com/zhugez/Pi-capsule/blob/f43c1a647ef815957dd0f7d96087afc380f0f017/agent/extensions/compact-checkpoints.ts}{GitHub implementation}.
+\bibitem{lost} P. Laban \emph{et al.}, ``LLMs get lost in multi-turn conversation,'' 2025, \refurl{2505.06120}.
+\bibitem{complexity} T. Lindenbauer, I. Slinko, L. Felder, E. Bogomolov, and Y. Zharov, ``The complexity trap: Simple observation masking is as efficient as LLM summarization for agent context management,'' 2025, \refurl{2508.21433}.
+\bibitem{contexttool} S. Liu \emph{et al.}, ``Context as a tool: Context management for long-horizon SWE-agents,'' 2025, \refurl{2512.22087}.
+\bibitem{autocompact} C. Du \emph{et al.}, ``AutoCompact: Learning when to compact context in long-horizon coding agents,'' 2026, \refurl{2610.02163}.
+\bibitem{swemem} ``SWE-MEM: Learning adaptive memory management for long-horizon coding agents,'' 2026. [Online]. Available: \href{https://aclanthology.org/2026.emnlp-main.1312/}{ACL Anthology record 2026.emnlp-main.1312}. Thông tin tác giả chờ xác minh.
+\bibitem{statecomp} H. Chen \emph{et al.}, ``StateComp: Learning when to compress history in long horizon agents,'' 2026, \refurl{2609.27298}.
+\bibitem{cliff} ``CliffCompaction: Cost-efficient compaction for long-horizon coding agents,'' 2026, \refurl{2609.26779}. Thông tin tác giả chờ xác minh.
+\bibitem{pair} G. Min \emph{et al.}, ``Adapting context compression for long-horizon agents with counterfactual continuations,'' 2026, \refurl{2609.36526}.
+\bibitem{compactbench} R. Sun \emph{et al.}, ``Compact-Bench: Measuring what context compaction costs long-horizon coding agents,'' 2026, \refurl{2610.31710}.
+\bibitem{failfast} C. Wang \emph{et al.}, ``Fail-Fast, Restart-Smart: Early failure prediction and restart for SWE agentic tasks,'' 2026, \refurl{2608.03222}.
+\bibitem{cadence} M. Wang, H. Ye, E. T. Barr, and Y. Huo, ``Cadence: Strategic guidance for coding agents,'' 2026, \refurl{2610.12269}.
+\bibitem{continue} S. Srinivasan, L. Li, T. Menzies, and W. Assun\c{c}\~{a}o, ``Continue or restart? The limits of early failure prediction in coding agents,'' 2026, \refurl{2610.35971}.
+\bibitem{calibration} C. Zhang \emph{et al.}, ``Calibration is not control: Intervention value for LLM-agent oversight,'' 2026, \refurl{2606.21399}.
+\bibitem{monitor} S. Jain and V. N. Vedam, ``Monitor accuracy isn't the answer: A decision-value framework for evaluating AI agent restart monitors,'' 2026, \refurl{2610.36544}.
+\bibitem{cir} S. Xiao \emph{et al.}, ``When harnesses lose the signal: Causal evaluation of recovery in LLM agents,'' 2026, \refurl{2610.00372}.
+\bibitem{ripple} M. Akewar and R. Ranjan, ``RippleCP: Measuring counterfactual checkpoint advantage in coding agents,'' 2026, \refurl{2610.09088}.
+\bibitem{debt} D. KC and A. Budathoki, ``Handoff debt: The rediscovery cost when coding agents take over interrupted tasks,'' \emph{Proc. EMNLP}, 2026, pp. 17110--17126. [Online]. Available: \href{https://aclanthology.org/2026.emnlp-main.738/}{ACL Anthology}.
+\bibitem{tax} M. S. Nacson \emph{et al.}, ``The handoff tax: Continuing non-native trajectories in LLM agents,'' 2026, \refurl{2608.24358}.
+\bibitem{habits} ``New model, old habits: Behavior transfer under model swapping in multi-session LLM agents,'' 2026, \refurl{2610.19712}. Thông tin tác giả chờ xác minh.
+\bibitem{price} Z. Yang \emph{et al.}, ``Context has a price: Adding and removing context for LLM coding agents under prefix caching,'' 2026, \refurl{2611.22238}.
+\bibitem{featurearc} Y. Wang \emph{et al.}, ``FeatureArc: Benchmarking coding agents on evolving features,'' 2026, \refurl{2610.37434}.
+\bibitem{featureloop} ``Benchmarking coding agents under evolving requirements,'' 2026, \refurl{2610.35488}. Thông tin tác giả chờ xác minh.
+\bibitem{slop} ``SlopCodeBench: Benchmarking how coding agents degrade over long-horizon iterative tasks,'' 2026, \refurl{2603.24755}. Thông tin tác giả chờ xác minh.
+\bibitem{shift} V. S.-J. Huang \emph{et al.}, ``SWE-Shift: Evaluating coding agents in evolving workspaces,'' 2026, \refurl{2610.32196}.
+\bibitem{stateharness} C. Zou \emph{et al.}, ``StateHarness: Maintaining evolving project state for long-horizon coding agents,'' 2026, \refurl{2610.17616}. Bản ghi sơ bộ.
+\bibitem{statetape} B. Zhu \emph{et al.}, ``StateTape: Action-conditioned evidence lifecycle modeling for long-horizon coding agents,'' 2026, \refurl{2609.36319}. Bản ghi sơ bộ.
+\bibitem{evocode} ``EvoCode-Bench: Evaluating coding agents in multi-turn iterative interactions,'' 2026, \refurl{2605.24110}. Thông tin tác giả chờ xác minh.
+\bibitem{swebench} C. E. Jimenez \emph{et al.}, ``SWE-bench: Can language models resolve real-world GitHub issues?'' \emph{Proc. ICLR}, 2024, \refurl{2310.06770}. Verified subset: \href{https://openai.com/index/introducing-swe-bench-verified/}{OpenAI benchmark release}.
+\end{thebibliography}
+\end{document}

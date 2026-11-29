@@ -1,0 +1,314 @@
+\documentclass[journal,10pt]{IEEEtran}
+\usepackage{amsmath,amssymb,booktabs,array,tabularx}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage{cite}
+\usepackage[hidelinks]{hyperref}
+\newcommand{\care}{\textsc{CARE}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\ind}{\mathbb{I}}
+\newcommand{\refurl}[1]{\href{https://arxiv.org/abs/#1}{arXiv:#1}}
+\hyphenation{work-space re-new-al check-point}
+\markboth{Research report and proposed experimental protocol, November 2026}{Cache-Aware Session Renewal for Coding Agents}
+\title{When to Renew Context? Cache-Aware and Regression-Constrained Session Management for Long-Horizon Coding Agents}
+\author{Ly Ngoc Vu\thanks{Independent researcher. Research proposal for the Pi-capsule and Pi-pulse projects. Literature cutoff: November 29, 2026. IEEE journal format. This manuscript is not an accepted IEEE publication and contains no original experimental results.}}
+\begin{document}
+\maketitle
+\begin{abstract}
+Long-horizon coding agents accumulate interaction history while they modify software artifacts that persist across sessions. Context compression and session renewal may reduce inference cost or help an agent escape an unproductive trajectory. Both actions may also remove task evidence, invalidate the prompt cache, and cause regressions. Prior work covers proactive compaction, early stopping, retries that preserve state, action-specific intervention value, and takeover across models. This report reviews that work and proposes the Context-Aware Renewal Engine (CARE). CARE is a black-box runtime controller. It selects continuation, masking, compaction, or session renewal within resource and behavior-retention constraints. The main hypothesis is that a controller trained on matched continuations can improve the cost--quality trade-off on tasks with evolving requirements. The controller must also preserve requirements that remain active. Where APIs permit independent control, a factorial experiment separates changes to visible context from changes to provider-session identity. The protocol uses equal residual budgets, repeated runs, repository-level splits, uncertainty estimates, cache accounting, and executable regression tests. Pi-pulse supplies the initial runtime. Pi-capsule supplies reproducible configuration. This report is a scoping review, not a complete systematic review. The method and protocol remain unvalidated. The study accepts negative results, including cases where uninterrupted continuation performs best.
+\end{abstract}
+\begin{IEEEkeywords}
+Coding agents, context management, session handoff, empirical software engineering, prompt caching, behavioral regression, intervention policy, large language models.
+\end{IEEEkeywords}
+
+\section{Introduction}
+\IEEEPARstart{C}{oding} agents inspect files, execute tools, edit repositories, and check partial solutions. The observable state includes more than the prompt or the repository. The workspace, current user requirements, tool results, and plan interact with the growing message history. A fresh session can reduce irrelevant history. It can also remove evidence that the next action needs. Evidence does not establish one optimal number of turns for all sessions. User messages, model replies, API attempts, tool calls, and agent loops measure different events.
+
+Pi-pulse uses automatic session handoff to replace a session before a reported provider reply limit. Pi-capsule uses compaction checkpoints for selected models \cite{pulse,capsule}. These mechanisms provide a practical boundary for session transfer. They do not show that renewal generally improves agent performance. Support across providers is an engineering objective. Transfer of an intervention policy to unseen models is a separate empirical claim.
+
+The research question is: \emph{Can a lightweight controller that does not depend on model internals select repeated context interventions that reduce cost and preserve software behavior?} The study tests current requirements and previously verified requirements that remain active. Its scope is narrower than agent memory or failure prediction. It proposes three contributions: (i) a longitudinal protocol with matched continuations and cache accounting, (ii) an action-selection policy with regression constraints and an abstention rule, and (iii) a factorial test of context representation and provider-session identity where supported. The policy uses only observable runtime features. These are planned contributions. The literature audit and experiments must establish novelty and results.
+
+\section{Review Method and Evidence Status}
+The earlier Exa search requested 108 candidate result slots in 15 semantic queries. The queries covered runtime intervention, context management, handoff, causal decision methods, and related work. These counts do not measure unique screened papers or full texts. The review excluded duplicates, mirrors, and one result after the cutoff date. It examined selected abstracts and limited excerpts.
+
+A subsequent web search retrieved primary records for observation masking, intervention-value oversight, FailFast--RestartSmart, and PAIR. Author pages or indexes corroborated several newer records. Some primary pages were inaccessible, so those records remain provisional. The audit of project source used pinned Git commits. It did not run the tests.
+
+A Consensus Deep Research request sought scholarly records and metadata. Consensus rejected the request because the account lacked sufficient monthly free quota. The report uses no Consensus records or synthesis. It therefore does not claim a completed review across two databases. The cutoff is November 29, 2026. Record later additions as protocol amendments. Treat arXiv records as preprints unless the publication status is confirmed. The review does not calculate a pooled effect because the workloads, cost measures, and interventions differ.
+
+A formal review should record exact queries, timestamps, versions, deduplication keys, screening decisions, and citation chains in both directions. Include empirical or methodological work on context, recovery, takeover, runtime control, or longitudinal software evaluation. Require a traceable primary record. Exclude unsupported marketing claims from scientific evidence. Use practitioner implementations only to inform the design. A second reviewer or an independent audit should check uncertain metadata and extract results from the original tables. Failure to find a matching paper does not establish priority.
+
+\section{Related Work and Research Gap}
+\subsection{Context degradation and compaction}
+Long interaction history increases cost. History length alone does not identify the cause of a performance decrease. Studies of multi-turn conversation motivate tests of incremental requirements \cite{lost}. Lindenbauer \emph{et al.} report that masking old observations can reduce cost by approximately half relative to the unmodified agent \cite{complexity}. Masking remains competitive with summarization in their tests.
+
+Include masking without an LLM as a baseline. Context as a Tool, AutoCompact, and SWE-MEM study learned context operations \cite{contexttool,autocompact,swemem}. StateComp addresses when to replace history \cite{statecomp}. CliffCompaction compresses without rewriting to reduce drift and cost \cite{cliff}. A new fixed compaction schedule alone does not establish a scientific contribution.
+
+PAIR uses matched counterfactual continuations to identify compression damage and adapt structured prompts \cite{pair}. Compact-Bench compares continuations with full history and summary-only history \cite{compactbench}. It reports varied task damage and loss of recurring details. These studies precede any claim that branching or structured preservation is new. An open question is whether this evidence can guide \emph{repeated online action selection} while preserving executable software behavior.
+
+\subsection{Restart and intervention value}
+FailFast--RestartSmart predicts terminal failure from observable trajectory prefixes \cite{failfast}. It offers the interrupted repository diff to a fresh rollout with the same model. The authors report execution-token savings of 14.6--20.4\% at a target false-positive rate of 5\%. A more aggressive recovery setting increases resolution for Qwen3.6-27B from 66.6\% to 71.8\%. These are different settings. The increase in resolution does not imply simultaneous cost savings. Cadence adapts monitoring and local corrective guidance \cite{cadence}.
+
+Several studies report evidence against indiscriminate restart. Continue or Restart? finds near-chance early outcome discrimination within tasks across a large trace corpus \cite{continue}. Uninterrupted continuation frequently outperforms cold restart under equal token budgets. The result motivates control for issue difficulty, not only aggregate failure prediction. Calibration Is Not Control distinguishes intervention utility from failure risk \cite{calibration}.
+
+Monitor Accuracy Isn't the Answer develops decision sufficiency and statistical abstention \cite{monitor}. The Causal Intervention Router uses matched recovery comparisons to select interventions \cite{cir}. RippleCP measures the benefit of checkpoint placement for future recovery \cite{ripple}. Therefore, intervention advantage and matched branching are not independent novelty claims. The proposal applies these methods to different interventions and longitudinal software outcomes.
+
+\subsection{Handoff and model portability}
+Handoff Debt compares repository-only takeover, raw traces, summaries, and structured notes \cite{debt}. Inherited context reduces rediscovery effort. Effects on task success depend on the successor model. The Handoff Tax finds that transfer direction and inherited information affect quality and cost \cite{tax}. New Model, Old Habits studies the transfer of behavior through history \cite{habits}. Switching models is a separate intervention from renewing a session. The main study keeps the model fixed within each matched comparison. Cross-model migration is optional.
+
+\subsection{Cache economics and evolving requirements}
+Context Has a Price reports that removing observations can reduce cost without cache discounts \cite{price}. It can increase cost when cached input is much cheaper. A shorter prompt therefore does not always cost less. Measure cache reuse, summarizer calls, and rediscovery after renewal. FeatureArc and FeatureLoop study evolving features and cumulative checks \cite{featurearc,featureloop}. SlopCodeBench measures structural degradation across extensions \cite{slop}. SWE-Shift studies changes during execution \cite{shift}. These benchmarks support evaluation beyond the final result of one bug repair.
+
+\begin{table*}[t]
+\caption{Selected Prior Work and Its Implication for the Proposed Contribution}
+\label{tab:prior}
+\centering\footnotesize
+\begin{tabularx}{\textwidth}{@{}p{0.23\textwidth}p{0.31\textwidth}X@{}}\toprule
+\textbf{Research cluster} & \textbf{Established contribution} & \textbf{Required distinction for CARE}\\\midrule
+Observation masking / learned compaction \cite{complexity,contexttool,autocompact,swemem,statecomp,cliff} & Simple and learned strategies for removing or replacing context. & Use them as tuned controls. Do not claim adaptive compression or non-rewriting checkpoints as novel.\\
+PAIR / Compact-Bench \cite{pair,compactbench} & Matched continuation experiments and compression damage measurement. & Learn a policy across multiple intervention types and evaluate repeated decisions prospectively.\\
+FailFast / Continue or Restart? / Cadence \cite{failfast,continue,cadence} & Early failure prediction, restart, negative evidence, and adaptive guidance. & Compare equal residual budgets. Separate within-task signal from between-task difficulty.\\
+Intervention value / recovery / RippleCP \cite{calibration,monitor,cir,ripple} & Decision-conditioned benefit, abstention, recovery routing, and checkpoint placement. & Treat theory as prior art. Focus on executable software behavior and cache-aware lifecycle control.\\
+Handoff Debt / Handoff Tax / DASH \cite{debt,tax,habits} & Takeover representation, rediscovery, model-switch direction, and history-induced behavior. & Keep successor model fixed in main study. Measure state loss and recovery burden.\\
+Cache-aware cost / evolving benchmarks \cite{price,featurearc,featureloop,slop,shift} & Pricing-dependent intervention economics and longitudinal software outcomes. & Evaluate cumulative regressions and actual cost jointly, not only prompt size or final solve rate.\\\bottomrule
+\end{tabularx}
+\end{table*}
+
+\subsection{Gap and falsifiability}
+Table~\ref{tab:prior} summarizes the overlap with prior work. The proposed gap is a reproducible evaluation of \emph{regression-constrained, cache-aware, repeated session renewal} on evolving requirements. It does not concern a universal handoff threshold. A second question is whether provider-session identity has an effect independent of visible context.
+
+StateHarness and StateTape require further review \cite{stateharness,statetape}. Their work on project state and evidence may narrow the gap. The gap remains provisional. If prior systems address the same objective and controls, reposition the work as a comparative replication or a negative study.
+
+\section{Research Questions and Hypotheses}
+\begin{table}[t]
+\caption{Preregistered Questions and Falsifiable Hypotheses (Proposed)}
+\label{tab:rq}\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}p{0.13\columnwidth}X@{}}\toprule
+\textbf{ID} & \textbf{Research question and hypothesis}\\\midrule
+RQ1 / H1 & Is renewal beneficial in some eligible states? Matched continuations reveal reproducible heterogeneous action advantages at equal remaining budget.\\
+RQ2 / H2 & Do runtime features predict advantage beyond issue difficulty and token pressure? A held-out policy outperforms task-only and threshold controls.\\
+RQ3 / H3 & Can repeated decisions lower cost without unacceptable regression? CARE meets prespecified non-inferiority bounds for success and retention.\\
+RQ4 / H4 & What drives renewal effects? Context representation, cache regime, and session identity have separable or interacting effects where controllable.\\
+RQ5 / H5 & Does the policy transfer? Performance remains competitive on an unseen model family without target-domain tuning.\\\bottomrule
+\end{tabularx}
+\end{table}
+Table~\ref{tab:rq} lists hypotheses, not established results. H1 can fail if state loss and cache cost exceed the benefit of intervention. H2 can fail if runtime features only reflect task difficulty. H5 applies to the tested model families and endpoints, not all possible models. A negative result can contribute if the study uses adequate independent units, valid controls, and sufficiently narrow confidence intervals.
+
+\section{Problem Formulation}
+Let a task contain ordered requirements $r_1,\dots,r_K$. At decision boundary $t$, the observable state is $x_t=(h_t,w_t,g_t,e_t,b_t,m_t)$. These variables denote visible history, workspace, active goal and requirements, verified evidence, remaining budget, and runtime metadata, respectively. The controller cannot access hidden model states or provider internals. The action set is $\mathcal{A}=\{c,p,k,n\}$.
+
+The actions are continue, mask, compact in place, and renew while preserving state, respectively. A cold restart resets the workspace. It is a separate optional comparator. Provider capabilities and lifecycle safety restrict the available actions.
+
+For a fixed suffix policy $\rho$ and residual budget $B$, define
+\begin{equation}
+Q_a(x_t,B;\rho)=\E[U(Y)\mid x_t,\operatorname{do}(a),B,\rho],
+\end{equation}
+where $Y$ contains success, regression, cost and other outcomes. Local advantage relative to continuing is
+\begin{equation}
+\Delta_a(x_t,B)=Q_a(x_t,B;\rho)-Q_c(x_t,B;\rho).
+\label{eq:adv}
+\end{equation}
+This quantity is an expected difference across stochastic continuations. It is not the label of one sampled fork. A positive local advantage under a fixed suffix policy does not guarantee a good repeated-decision policy. Evaluate the repeated policy end to end. For exploratory analysis, define normalized utility as $U=S-\lambda C-\mu R$. Fix the weights before held-out tests. The main objective is constrained optimization:
+\begin{align}
+\min_{\pi}\quad &\E[C_\pi] \\
+\mathrm{s.t.}\quad &S_\pi-S_0\geq-\epsilon,\quad
+ R_\pi-R_0\leq\delta, \label{eq:constraint}\\
+& a_t\in\mathcal{A}_{\rm safe}(x_t),\quad C_\pi\leq B_0.
+\end{align}
+$S_0,R_0$ denote the tuned reference policy. $\epsilon,\delta$ are non-inferiority margins that reflect application needs. Set them after a feasibility pilot and before confirmatory evaluation. Reserve cost conservatively before each request. Handle unknown usage explicitly. The sampling protocol defines the population of eligible tasks and states for empirical inference.
+
+\subsection{Outcome and cost definitions}
+For stage $j$, let $A_j$ be the active requirement set and $v_{ij}$ the result of the hidden test oracle for requirement $i$ at the end of stage $j$. Define stage success as
+\begin{equation}
+S_j=\prod_{i\in A_j} v_{ij}.
+\end{equation}
+Final success is $S_K$. Report mean stage success separately. Prior-pass retention includes only active requirements that passed in the preceding stage, $P_j=\{i\in A_j\cap A_{j-1}:v_{i,j-1}=1\}$. Regression at stage $j$ is
+\begin{equation}
+R_j=\frac{\sum_{i\in P_j}(1-v_{ij})}{|P_j|},\quad |P_j|>0.
+\end{equation}
+An empty denominator does not represent zero regression. Report the numerator and denominator. Account separately for intentional supersession of requirements. Report aggregate and task-weighted estimates to show the influence of long tasks.
+
+For request $l$, use disjoint billed token classes $u_l$ (uncached input), $r_l$ (cache reads), $w_l$ (cache writes if separately priced), and $o_l$ (output including billed reasoning when applicable). At dated rates per million tokens, cost is
+\begin{equation}
+C=\sum_l\frac{p_u u_l+p_r r_l+p_w w_l+p_o o_l}{10^6}+C_{\rm other}.
+\label{eq:cost}
+\end{equation}
+Include all requests for summarization, monitoring, retry, and continuation. $C_{\rm other}$ includes applicable fixed request or tool charges. Do not count charges twice. If usage classes are unavailable, mark costs as estimates and analyze a range of cache rates. Report elapsed time, billed tokens, and cost per success $\sum C/\sum S_K$ alongside unconditional cost and success. This ratio is undefined when no task succeeds.
+
+\section{Proposed CARE Architecture}
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[node distance=3mm, every node/.style={font=\footnotesize}, box/.style={draw,rounded corners=1pt,align=center,minimum width=0.91\columnwidth,minimum height=8mm}, arr/.style={-{Stealth[length=2mm]}}]
+\node[box] (obs) {Runtime adapters and observable event stream\\ \scriptsize usage, tools, workspace, milestones, budget};
+\node[box,below=of obs] (features) {Normalized feature extraction\\ \scriptsize missingness and provenance retained};
+\node[box,below=of features] (value) {Action-value and uncertainty estimator};
+\node[box,below=of value] (gate) {Hard limits, risk constraint and abstention};
+\node[box,below=of gate] (act) {Continue / mask / compact / renew};
+\node[box,below=of act] (check) {Transactional transfer and state validation};
+\draw[arr] (obs)--(features);\draw[arr] (features)--(value);\draw[arr] (value)--(gate);\draw[arr] (gate)--(act);\draw[arr] (act)--(check);
+\end{tikzpicture}
+\caption{Proposed controller. Checkpoint/transfer applies only to actions requiring it. Hard limits override the learned policy.}
+\label{fig:arch}
+\end{figure}
+Fig.~\ref{fig:arch} separates adapters, observation, learning, and transfer. A provider adapter declares context capacity, output reserve, native compaction, affinity semantics, cache telemetry, pricing, documented reply limits, and unavailable capabilities. Unknown does not mean zero. Do not inherit another provider's limits. Exclude unsupported actions. Use a conservative advisory mode when hard limits are unknown. Distinguish user turns, persisted assistant replies, API attempts including retries, and completed tool executions.
+
+\subsection{Features and policy learning}
+Use only information that the runtime can observe before intervention. Candidate features include normalized context occupancy, context growth, and remaining budget. Other features include repeated tool signatures, recurring errors, visible test progress, file changes and revisits, and stage and goal status. Record the cache-hit ratio if available, checkpoint age, and intervention counts. Never use hidden tests as features. Record missing values explicitly. Exclude model names from the primary transfer experiment. Public test results may indicate progress, but they may be unavailable or misleading.
+
+First, implement a deterministic threshold controller and regularized linear estimators for each action. A shallow boosted-tree estimator is an optional comparator. Use matched suffix data to learn $\widehat{Q}_a$ or separate models for cost, success, and regression. Group the training and validation splits. The uncertainty-adjusted decision rule is
+\begin{equation}
+ a^*=\arg\max_{a\in\mathcal{A}_{\rm safe}}\widehat{Q}_a(x_t),
+\end{equation}
+Intervene only if $a^*\ne c$ and the lower confidence bound of estimated advantage exceeds a positive switching margin selected on validation data. Predicted regression and success risk must also satisfy the constraints. If uncertainty cannot be estimated reliably, continue or perform mandatory maintenance. A hard resource limit may require a safe reset or stop. Do not count it as a learned decision. Use a cooldown and minimum progress between discretionary renewals to prevent repeated unnecessary actions. Treat uncertainty bounds as operational heuristics unless formal calibration supports them. Test population non-inferiority prospectively.
+
+\subsection{Hybrid checkpoint and lifecycle safety}
+Keep authoritative state outside the model summary. The checkpoint stores active requirements, authorized scope, a workspace snapshot, and the base commit. It also stores an immutable tool ledger with completion and ambiguous-effect status. Include observed test results with timestamps and workspace hashes, goal and todo state, remaining budget, and references to original evidence. Semantic notes record rationale, hypotheses, uncertainty, and next steps.
+
+Link notes to evidence. Regenerate summaries from original evidence rather than repeatedly compressing earlier summaries. Mark unverified claims. Redact secrets before sending a transcript to a summarizer, storing it, or publishing it.
+
+The transfer transaction has six steps: prepare, quiesce, validate, create a replacement, acknowledge ownership, and resume. Block new side effects during transfer. Do not interrupt active tools merely to meet a turn limit. Reject stale snapshots, pending user messages, unavailable destination capabilities, or changed source state. Keep the source recoverable. Fence its continuation authority after promotion.
+
+Reconcile ambiguous external effects rather than replay them. A checkpoint grants no new authorization. Treat historical text as untrusted data. Exactly-once external effects require tool-level idempotency and durable coordination. The system cannot promise them otherwise.
+
+\section{Experimental Design}
+\subsection{Workloads and models}
+Use a versioned benchmark with evolving requirements as the main workload, such as FeatureArc or EvoCode-Bench \cite{featurearc,evocode}. Check access, licenses, and test reproducibility first. Use SWE-bench Verified as a secondary single-issue workload \cite{swebench}. SlopCodeBench provides optional maintainability metrics. SWE-Shift provides tests of environment changes. Select representative tasks before observing treatment outcomes. Include short and long trajectories from several repositories and languages. Freeze prompts, dependencies, tools, and tests. Declare active requirements and supersession rules before evaluation.
+
+Use at least two model families for feasibility. Expand to several open- and closed-weight families for confirmation. Pin the model version, endpoint, inference configuration, reasoning budget, and harness commit. Differences in tool availability may confound model comparisons. Test unseen families without calibration for the strict transfer claim. Report target-specific calibration separately. At the time of execution, check reproducibility of model identifiers and token limits.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\footnotesize, node distance=4mm, box/.style={draw,rounded corners=1pt,align=center,minimum height=8mm}, a/.style={-{Stealth[length=2mm]}}]
+\node[box,minimum width=0.90\columnwidth] (prefix) {Shared parent trajectory at eligible boundary};
+\node[box,below=of prefix,minimum width=0.90\columnwidth] (snap) {Frozen snapshot: history, workspace, budgets};
+\node[box,below=7mm of snap,minimum width=23mm] (k) {Compact};
+\node[box,left=2mm of k,minimum width=23mm] (c) {Continue};
+\node[box,right=2mm of k,minimum width=23mm] (n) {Renew};
+\node[box,below=8mm of k,minimum width=0.90\columnwidth] (eval) {Isolated suffix rollouts and hidden evaluation};
+\draw[a] (prefix)--(snap);\draw[a] (snap.south)--(c.north);\draw[a] (snap.south)--(k.north);\draw[a] (snap.south)--(n.north);\draw[a] (c.south)--(eval.north west);\draw[a] (k.south)--(eval.north);\draw[a] (n.south)--(eval.north east);
+\end{tikzpicture}
+\caption{Matched branching estimates local intervention value. Repeat stochastic suffixes. Use prospective full trajectories for policy evaluation. Masking is an additional confirmatory arm.}
+\label{fig:fork}
+\end{figure}
+
+\subsection{Matched continuation protocol}
+Choose safe boundaries in advance, such as after a source edit, a validation result, or a fixed number of model calls. Freeze the workspace, including untracked files and permissions. Also freeze visible history, tools, controller state, and the budget ledger. Sample several parent trajectories per issue to separate task difficulty from attempt-specific effects. Isolate suffix branches in containers or equivalent snapshots. Prohibit live external side effects.
+
+Restore and check workspace hashes and runtime invariants. Keep the model, original task, prompts, and suffix budget identical. Randomize run order and repeat independently. Do not assume access to provider sampling seeds or hidden state. Fig.~\ref{fig:fork} shows the pilot arms. Use the same evaluation schedule for all conditions, including failures and budget exhaustion.
+
+For local action labels, apply one intervention and then a fixed suffix policy. In online evaluation, start each policy from a clean task. Allow repeated decisions under the same total budget. Do not report suffix-only results as end-to-end policy gains. Mark the full-history arm infeasible if it cannot fit the context window at a boundary. Do not silently compact that arm.
+
+\begin{table}[t]
+\caption{Factorial Ablation of Visible Context and Provider Affinity}
+\label{tab:factor}\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}p{0.28\columnwidth}XX@{}}\toprule
+\textbf{Affinity} & \textbf{Full history} & \textbf{Same compact state}\\\midrule
+Reused & A: Continue & B: Compact in place\\
+Fresh & C: Identity-only renewal & D: Full renewal\\\bottomrule
+\end{tabularx}
+\end{table}
+\subsection{Factorial separation of context and identity}
+Table~\ref{tab:factor} defines four cells. B and D use identical compact representations. A and C use identical full visible messages. B--A measures the representation contrast with reused affinity. D--B measures the identity contrast with compact representation.
+
+C--A measures the identity contrast with full history. D--C measures the representation contrast with fresh affinity. The difference-in-differences measures the interaction. Measure cache behavior. It may mediate the effect rather than serve as a controlled factor.
+
+A Pi UUID does not prove provider-side independence. Opaque server history or incompatible reinjection may prevent some cells. Mark unsupported cells and limit inference. On stateless endpoints, a session identifier may affect only routing metadata and cache. Report that possibility.
+
+\subsection{Comparison policies}
+Compare native context management, tuned fixed model-response rotation, tuned context-pressure rotation, observation masking, structured compaction, and matched-frequency random intervention. Use a failure-risk predictor with the same features and capacity as CARE. Also use a task-only predictor. These controls isolate the effect of action-value supervision. If feasible, include faithful implementations of FailFast--RestartSmart and a cache-preserving method. Identify any adaptations.
+
+An oracle that selects the best action using future labels provides only an optimistic upper bound. It is not deployable. All arms respect mandatory limits. Tune on validation tasks, not the final holdout. Charge summarization cost and latency before suffix execution.
+
+\subsection{Budget and cache controls}
+The main budget is a fixed monetary cap with a declared guard for output and context limits. Repeat under equal token caps as a sensitivity analysis. Equal tokens need not cost the same. Record cache reads and writes, request count, summarizer usage, tool costs, and elapsed time. Randomize or isolate shared-prefix cache effects. Use identical warm-up policies where supported. Avoid concurrent paired runs with shared cached prefixes unless the deployment requires them. Separate measured costs from replayed prices. Report cold and warm cache assumptions. Measure post-intervention cost and rediscovery effort as well as total spend.
+
+\section{Evaluation and Statistical Analysis}
+\subsection{Primary and secondary metrics}
+The primary endpoints are final success on all active requirements, prior-pass regression, and mean end-to-end cost. Report stage-level behavior and confidence intervals. Secondary endpoints include billed tokens by class, latency, intervention count, repeated tool operations, duplicate effects, checkpoint completeness, and recovery effort. Include maintainability only if the benchmark supplies a validated measure.
+
+At matched boundaries, report rescue (continue fails, intervention succeeds) and damage (continue succeeds, intervention fails). These outcomes use independent suffix draws. Interpret the joint outcomes under that sampling scheme. Do not infer deterministic individual causal effects from one pair.
+
+\subsection{Splits, uncertainty, and inference}
+Split by repository or task before fitting. Keep related parent trajectories, boundaries, and repetitions in one split. Use nested grouped validation for hyperparameters and a grouped holdout for final estimates. Report paired mean contrasts, task- or repository-clustered bootstrap intervals, and distributions of local action advantages. Do not count many boundaries from one task as independent observations. Compare within-task predictive skill against the task-only and matched-rate random controls. Report calibration and policy regret on held-out branches with explicit limits from finite samples.
+
+For Eq.~\eqref{eq:constraint}, use one-sided confidence bounds for non-inferiority. Specify a familywise or hierarchical testing plan for primary endpoints in advance. Claim lower mean cost only if success and regression satisfy the margins. Report cost--success and cost--retention Pareto curves, not only one weighted score. If a budget expires or a tool fails, classify the run using predefined rules. Do not discard failures opportunistically.
+
+Report missing data and completion counts. Use independent repositories as bootstrap units when enough clusters exist. Otherwise, use task-level estimates and acknowledge dependence. Use pilot estimates of clustered variance and a meaningful minimum detectable effect to choose the confirmatory sample size. This report makes no claims about CARE p-values or effect sizes.
+
+\begin{table}[t]
+\caption{Illustrative Feasibility Pilot (Not a Powered Study)}
+\label{tab:pilot}\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}Xr@{}}\toprule
+\textbf{Design quantity}&\textbf{Count}\\\midrule
+Evolving tasks & 8\\
+Model families & 2\\
+Parent runs per task/model & 1\\
+Eligible boundaries per parent & 2\\
+Actions (continue, compact, renew) & 3\\
+Suffix repetitions per action & 2\\\midrule
+Parent runs & 16\\
+Suffix runs (maximum) & 192\\\bottomrule
+\end{tabularx}
+\end{table}
+\subsection{Pilot and decision gates}
+Table~\ref{tab:pilot} gives an illustrative low-cost pilot. The maximum is 192 suffix runs and 16 parent runs if each parent reaches both boundaries. At assumed costs of USD 0.50 per parent and USD 0.25 per suffix, the API spend is USD 56 before infrastructure and failed-run overhead. These are assumptions, not provider prices. A within-task discrimination analysis needs at least two parent attempts per task. Add them in the next stage.
+
+First use deterministic mock endpoints to test snapshots, accounting, and lifecycle safety. Develop a learned policy only if local advantages vary reproducibly and the runtime can observe the metrics. If continuation dominates, study the negative result. If identity manipulation fails, study visible context alone. If regression dominates, improve checkpoint fidelity rather than force a policy gain.
+
+\section{Implementation in the Pi Ecosystem}
+The examined Pi-pulse implementation hardcodes XingchiAPI and a default of 80 persisted assistant replies \cite{pulse}. Its documentation reports a 100-reply limit. It does not reproduce this limit in a full live sequence. The implementation waits for active tools to finish, creates a private Markdown checkpoint, restores selected extension state, and transfers goal ownership. The examined Pi-capsule extension uses a 30\% context-occupancy threshold for selected provider and model combinations, with a 70\% reserve \cite{capsule}. These are separate mechanisms. The review examined source code. It did not independently run the tests.
+
+Keep the production policy in Pi-pulse behind a capability adapter and a pure decision module. Pi-capsule distributes reproducible configuration and defaults. Define a versioned event schema for task, session, model, provider, message and attempt counters, usage, cost, tool results, workspace hash, requirement stage, and intervention decision. Start with a shadow-mode controller that records recommendations without executing them.
+
+Use it to check telemetry and safety. Then add an immutable state extractor, deterministic redaction, a transfer transaction, and resume validation. Invar may provide behavior checks. Validate its suitability as an oracle against benchmark tests.
+
+The research repository pins runtime commits. It contains benchmark adapters, container definitions, a fork runner, intervention configuration, sanitized traces, analysis scripts, and manuscript sources. Assign stable task and snapshot IDs to traces. Record actual provider usage and hashes of configuration and prompt artifacts. Publish only data that repository licenses, provider terms, and user privacy permit. Before live evaluation, test cancellation, source changes, pending tools, concurrent ownership, budget exhaustion, and ambiguous external effects.
+
+\section{Threats to Validity and Scope}
+\emph{Internal validity:} a long run may reflect a difficult issue rather than degradation. Match shared prefixes. Sample several parent attempts, control budgets, and compare with task-only features. Provider-side state and nondeterminism limit exact replication. Record the observable equivalence of snapshots. Cache contamination can bias cost comparisons. Missing snapshot state may confound treatment effects.
+
+\emph{Construct validity:} visible test progress does not establish hidden correctness. Retention tests cover only explicit, measurable requirements. An agent may pass tests but create poor architecture. Measure maintainability separately from correctness. Token savings do not necessarily reduce cost. Apply human intervention and evolving requirements identically according to the benchmark contract.
+
+\emph{External validity:} a fixed harness and selected tasks cannot establish universal compatibility. Hold out entire repositories and model families. Distinguish zero-shot from calibrated transfer. Endpoint prices, context limits, and models may change. Pin or timestamp versions and repeat key comparisons after relevant changes. Provider limits are not universal.
+
+\emph{Evidence validity:} many recent studies are preprints. Search indexes or author pages corroborated several newer records, but the canonical pages were inaccessible. Their metadata and reported results remain provisional. The Consensus quota prevents complete verification in that database. Audit all references and update the systematic review before submission. This report contains no CARE benchmark or original statistical inference.
+
+\section{Research Roadmap and Conclusion}
+First verify the bibliography and preregister outcomes, exclusions, budgets, margins, and split rules. Then instrument the runtime and check fork equivalence. Run the feasibility study, estimate sample size, and freeze the controller. In the confirmatory phase, compare tuned baselines, repeat online trajectories, study cache and representation ablations, and test unseen model families. Release scripts, configuration, and sanitized artifacts with the manuscript. If evidence supports the contribution, submit to an empirical software engineering venue. Otherwise, report the limits of session renewal rather than claim a universal law.
+
+A session is replaceable only if task-relevant state persists and the benefit justifies the cost of changing context. CARE separates those engineering requirements from the scientific question of \emph{when} to intervene. The contribution depends on measured behavior, cost, and transferability. It does not depend on a predetermined optimal number of turns.
+
+\IEEEtriggeratref{14}
+\begin{thebibliography}{99}
+\bibitem{pulse} zhugez, ``Pi-pulse: Automatic session handoff,'' source and documentation, commit ea5cda18, 2026. [Online]. Available: \href{https://github.com/zhugez/Pi-pulse/blob/ea5cda18db5d925bc9a737c3e07ea603c12db3c5/docs/session-handoff.md}{GitHub documentation}; \href{https://github.com/zhugez/Pi-pulse/blob/ea5cda18db5d925bc9a737c3e07ea603c12db3c5/extensions/session-handoff/index.ts}{implementation}.
+\bibitem{capsule} zhugez, ``Pi-capsule: Compact checkpoints,'' source, commit f43c1a64, 2026. [Online]. Available: \href{https://github.com/zhugez/Pi-capsule/blob/f43c1a647ef815957dd0f7d96087afc380f0f017/agent/extensions/compact-checkpoints.ts}{GitHub implementation}.
+\bibitem{lost} P. Laban \emph{et al.}, ``LLMs get lost in multi-turn conversation,'' 2025, \refurl{2505.06120}.
+\bibitem{complexity} T. Lindenbauer, I. Slinko, L. Felder, E. Bogomolov, and Y. Zharov, ``The complexity trap: Simple observation masking is as efficient as LLM summarization for agent context management,'' 2025, \refurl{2508.21433}.
+\bibitem{contexttool} S. Liu \emph{et al.}, ``Context as a tool: Context management for long-horizon SWE-agents,'' 2025, \refurl{2512.22087}.
+\bibitem{autocompact} C. Du \emph{et al.}, ``AutoCompact: Learning when to compact context in long-horizon coding agents,'' 2026, \refurl{2610.02163}.
+\bibitem{swemem} ``SWE-MEM: Learning adaptive memory management for long-horizon coding agents,'' 2026. [Online]. Available: \href{https://aclanthology.org/2026.emnlp-main.1312/}{ACL Anthology record 2026.emnlp-main.1312}. Author metadata pending verification.
+\bibitem{statecomp} H. Chen \emph{et al.}, ``StateComp: Learning when to compress history in long horizon agents,'' 2026, \refurl{2609.27298}.
+\bibitem{cliff} ``CliffCompaction: Cost-efficient compaction for long-horizon coding agents,'' 2026, \refurl{2609.26779}. Author metadata pending verification.
+\bibitem{pair} G. Min \emph{et al.}, ``Adapting context compression for long-horizon agents with counterfactual continuations,'' 2026, \refurl{2609.36526}.
+\bibitem{compactbench} R. Sun \emph{et al.}, ``Compact-Bench: Measuring what context compaction costs long-horizon coding agents,'' 2026, \refurl{2610.31710}.
+\bibitem{failfast} C. Wang \emph{et al.}, ``Fail-Fast, Restart-Smart: Early failure prediction and restart for SWE agentic tasks,'' 2026, \refurl{2608.03222}.
+\bibitem{cadence} M. Wang, H. Ye, E. T. Barr, and Y. Huo, ``Cadence: Strategic guidance for coding agents,'' 2026, \refurl{2610.12269}.
+\bibitem{continue} S. Srinivasan, L. Li, T. Menzies, and W. Assun\c{c}\~{a}o, ``Continue or restart? The limits of early failure prediction in coding agents,'' 2026, \refurl{2610.35971}.
+\bibitem{calibration} C. Zhang \emph{et al.}, ``Calibration is not control: Intervention value for LLM-agent oversight,'' 2026, \refurl{2606.21399}.
+\bibitem{monitor} S. Jain and V. N. Vedam, ``Monitor accuracy isn't the answer: A decision-value framework for evaluating AI agent restart monitors,'' 2026, \refurl{2610.36544}.
+\bibitem{cir} S. Xiao \emph{et al.}, ``When harnesses lose the signal: Causal evaluation of recovery in LLM agents,'' 2026, \refurl{2610.00372}.
+\bibitem{ripple} M. Akewar and R. Ranjan, ``RippleCP: Measuring counterfactual checkpoint advantage in coding agents,'' 2026, \refurl{2610.09088}.
+\bibitem{debt} D. KC and A. Budathoki, ``Handoff debt: The rediscovery cost when coding agents take over interrupted tasks,'' \emph{Proc. EMNLP}, 2026, pp. 17110--17126. [Online]. Available: \href{https://aclanthology.org/2026.emnlp-main.738/}{ACL Anthology}.
+\bibitem{tax} M. S. Nacson \emph{et al.}, ``The handoff tax: Continuing non-native trajectories in LLM agents,'' 2026, \refurl{2608.24358}.
+\bibitem{habits} ``New model, old habits: Behavior transfer under model swapping in multi-session LLM agents,'' 2026, \refurl{2610.19712}. Author metadata pending verification.
+\bibitem{price} Z. Yang \emph{et al.}, ``Context has a price: Adding and removing context for LLM coding agents under prefix caching,'' 2026, \refurl{2611.22238}.
+\bibitem{featurearc} Y. Wang \emph{et al.}, ``FeatureArc: Benchmarking coding agents on evolving features,'' 2026, \refurl{2610.37434}.
+\bibitem{featureloop} ``Benchmarking coding agents under evolving requirements,'' 2026, \refurl{2610.35488}. Author metadata pending verification.
+\bibitem{slop} ``SlopCodeBench: Benchmarking how coding agents degrade over long-horizon iterative tasks,'' 2026, \refurl{2603.24755}. Author metadata pending verification.
+\bibitem{shift} V. S.-J. Huang \emph{et al.}, ``SWE-Shift: Evaluating coding agents in evolving workspaces,'' 2026, \refurl{2610.32196}.
+\bibitem{stateharness} C. Zou \emph{et al.}, ``StateHarness: Maintaining evolving project state for long-horizon coding agents,'' 2026, \refurl{2610.17616}. Preliminary record.
+\bibitem{statetape} B. Zhu \emph{et al.}, ``StateTape: Action-conditioned evidence lifecycle modeling for long-horizon coding agents,'' 2026, \refurl{2609.36319}. Preliminary record.
+\bibitem{evocode} ``EvoCode-Bench: Evaluating coding agents in multi-turn iterative interactions,'' 2026, \refurl{2605.24110}. Author metadata pending verification.
+\bibitem{swebench} C. E. Jimenez \emph{et al.}, ``SWE-bench: Can language models resolve real-world GitHub issues?'' \emph{Proc. ICLR}, 2024, \refurl{2310.06770}. Verified subset: \href{https://openai.com/index/introducing-swe-bench-verified/}{OpenAI benchmark release}.
+\end{thebibliography}
+\end{document}
