@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## [1.2.0] - 2026-11-30
+
+- Record each published update with a new package version and matching release notes for Pi's Extension Updates notice.
 - Add the on-demand `/traceveil` command for the current saved Pi branch, a synthetic demo and adapter guidance. Native CLI execution has time/output limits and reports remain in the UI.
 - Bundle the Traceveil skill for explicitly authorized session diagnostics.
 
