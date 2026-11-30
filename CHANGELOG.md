@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## [1.3.0] - 2026-12-01
+
+- Move the shared skill collection from Pi Capsule into Pulse. Keep bundled scripts and references with each skill.
+- Add the `be-delusional` skill for explicitly requested prompt escalation.
+- Keep scientific-engineering guidance connected to the installed Capsule operating guide and plan schema.
+
 ## [1.2.0] - 2026-11-30
 
 - Record each published update with a new package version and matching release notes for Pi's Extension Updates notice.
