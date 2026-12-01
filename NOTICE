@@ -84,3 +84,11 @@ Distributed under Apache-2.0. The license is retained at
 extensions/invar/LICENSE. Changes include repository formatting, first-launch
 setup offers, and persisted per-project opt-out choices.
 The Invar CLI is installed separately and is not bundled in this package.
+
+The /btw extension (extensions/btw/) follows the approach of pi-aside:
+https://github.com/purboo/pi-aside
+
+Copyright (c) 2026 purboo. MIT License. The side request extends the main
+session's observed request, and tools run through a hidden bridge tool's
+ctx.executeTool(). The code is a smaller rewrite, not a copy.
+

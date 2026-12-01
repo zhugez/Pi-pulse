@@ -1,10 +1,10 @@
-import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import test from "node:test";
 
 test('Traceveil command and skill load through Pi without an installed Traceveil binary', () => {
   const agentDir = mkdtempSync(join(tmpdir(), 'pi-pulse-traceveil-load-'));
@@ -53,16 +53,26 @@ test('Invar loads through Pi without local SDK dependencies or an installed Inva
     const extension = join(agentDir, 'extensions', 'invar', 'index.ts');
     mkdirSync(join(agentDir, 'extensions', 'invar'), { recursive: true });
     cpSync(new URL('../extensions/invar/index.ts', import.meta.url), extension);
-    cpSync(new URL('../extensions/shared', import.meta.url), join(agentDir, 'extensions', 'shared'), { recursive: true });
-    const result = spawnSync(process.env.PI_BIN ?? 'pi', [
-      '--offline', '--mode', 'rpc', '--no-session', '-ne', '-e', extension,
-    ], {
-      cwd: agentDir,
-      env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_AGENT_DIR: agentDir, PI_OFFLINE: '1', INVAR_BIN: join(agentDir, 'missing-invar') },
-      input: '{"id":"startup","type":"get_commands"}\n',
-      encoding: 'utf8',
-      timeout: 20_000,
+    cpSync(new URL('../extensions/shared', import.meta.url), join(agentDir, 'extensions', 'shared'), {
+      recursive: true,
     });
+    const result = spawnSync(
+      process.env.PI_BIN ?? 'pi',
+      ['--offline', '--mode', 'rpc', '--no-session', '-ne', '-e', extension],
+      {
+        cwd: agentDir,
+        env: {
+          ...process.env,
+          PI_CODING_AGENT_DIR: agentDir,
+          PI_AGENT_DIR: agentDir,
+          PI_OFFLINE: '1',
+          INVAR_BIN: join(agentDir, 'missing-invar'),
+        },
+        input: '{"id":"startup","type":"get_commands"}\n',
+        encoding: 'utf8',
+        timeout: 20_000,
+      },
+    );
     assert.ifError(result.error);
     assert.equal(result.status, 0, result.stderr);
     assert.doesNotMatch(result.stderr, /Failed to load extension|Cannot find module/);
@@ -83,14 +93,27 @@ test('Invar setup offer does not block RPC startup', () => {
     const extension = join(agentDir, 'extensions', 'invar', 'index.ts');
     mkdirSync(join(agentDir, 'extensions', 'invar'), { recursive: true });
     cpSync(new URL('../extensions/invar/index.ts', import.meta.url), extension);
-    cpSync(new URL('../extensions/shared', import.meta.url), join(agentDir, 'extensions', 'shared'), { recursive: true });
-    const result = spawnSync(process.env.PI_BIN ?? 'pi', ['--offline', '--mode', 'rpc', '--no-session', '-ne', '-e', extension, '--no-skills'], {
-      cwd: project,
-      env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_AGENT_DIR: agentDir, PI_OFFLINE: '1', INVAR_BIN: binary, PI_INVAR_AUTO_SETUP: '' },
-      input: '{"id":"startup","type":"get_commands"}\n',
-      encoding: 'utf8',
-      timeout: 15_000,
+    cpSync(new URL('../extensions/shared', import.meta.url), join(agentDir, 'extensions', 'shared'), {
+      recursive: true,
     });
+    const result = spawnSync(
+      process.env.PI_BIN ?? 'pi',
+      ['--offline', '--mode', 'rpc', '--no-session', '-ne', '-e', extension, '--no-skills'],
+      {
+        cwd: project,
+        env: {
+          ...process.env,
+          PI_CODING_AGENT_DIR: agentDir,
+          PI_AGENT_DIR: agentDir,
+          PI_OFFLINE: '1',
+          INVAR_BIN: binary,
+          PI_INVAR_AUTO_SETUP: '',
+        },
+        input: '{"id":"startup","type":"get_commands"}\n',
+        encoding: 'utf8',
+        timeout: 15_000,
+      },
+    );
     // Pi reads RPC stdin only after session_start handlers finish; an awaited dialog there never gets its answer.
     assert.ifError(result.error);
     assert.match(result.stdout, /"method":"confirm"[^\n]*Enable Invar/);
@@ -169,25 +192,54 @@ test('Antigravity Pool respects native logout and migrates only on command', () 
   }
 });
 
-test("Codex Pool loads through the installed Pi CLI without local SDK dependencies", () => {
-  const agentDir = mkdtempSync(join(tmpdir(), "pi-pulse-startup-"));
+test('Codex Pool loads through the installed Pi CLI without local SDK dependencies', () => {
+  const agentDir = mkdtempSync(join(tmpdir(), 'pi-pulse-startup-'));
   try {
-    const extensionDir = join(agentDir, "codex-pool");
-    cpSync(new URL("../extensions/codex-pool/", import.meta.url), extensionDir, { recursive: true });
-    const extension = join(extensionDir, "index.ts");
-    const result = spawnSync(process.env.PI_BIN ?? "pi", [
-      "--mode", "rpc", "--no-session", "-ne", "-e", extension,
-    ], {
+    const extensionDir = join(agentDir, 'codex-pool');
+    cpSync(new URL('../extensions/codex-pool/', import.meta.url), extensionDir, { recursive: true });
+    const extension = join(extensionDir, 'index.ts');
+    const result = spawnSync(process.env.PI_BIN ?? 'pi', ['--mode', 'rpc', '--no-session', '-ne', '-e', extension], {
       cwd: agentDir,
-      env: { ...process.env, PI_AGENT_DIR: agentDir, PI_OFFLINE: "1" },
+      env: { ...process.env, PI_AGENT_DIR: agentDir, PI_OFFLINE: '1' },
       input: '{"id":"startup","type":"get_commands"}\n',
-      encoding: "utf8",
+      encoding: 'utf8',
       timeout: 20_000,
     });
     assert.ifError(result.error);
     assert.equal(result.status, 0, result.stderr);
     assert.doesNotMatch(result.stderr, /Failed to load extension|Cannot find module/);
     assert.match(result.stdout, /codex-pool\.accounts/);
+  } finally {
+    rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
+test('btw loads through Pi and registers its commands', () => {
+  const agentDir = mkdtempSync(join(tmpdir(), 'pi-pulse-btw-load-'));
+  try {
+    const dir = join(agentDir, 'btw');
+    cpSync(new URL('../extensions/btw', import.meta.url), dir, { recursive: true });
+    const result = spawnSync(
+      process.env.PI_BIN ?? 'pi',
+      ['--offline', '--mode', 'rpc', '--no-session', '-ne', '-e', join(dir, 'index.ts')],
+      {
+        cwd: agentDir,
+        env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_AGENT_DIR: agentDir, PI_OFFLINE: '1' },
+        input: '{"id":"startup","type":"get_commands"}\n',
+        encoding: 'utf8',
+        timeout: 20_000,
+      },
+    );
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    const response = result.stdout
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+      .find((item) => item.command === 'get_commands');
+    assert.ok(response?.success, result.stderr);
+    const names = response.data.commands.map((command) => command.name);
+    for (const name of ['btw', 'btw:stop', 'btw:clear', 'btw:inject']) assert.ok(names.includes(name), name);
   } finally {
     rmSync(agentDir, { recursive: true, force: true });
   }
