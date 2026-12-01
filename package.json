@@ -65,6 +65,7 @@
       "./extensions/goal/goal.ts",
       "./extensions/todo/index.ts",
       "./extensions/session-handoff/index.ts",
+      "./extensions/btw/index.ts",
       "./extensions/subdir-context/index.ts",
       "./extensions/notify/index.ts",
       "./extensions/advisor/extensions/index.ts",
@@ -77,6 +78,7 @@
   },
   "license": "GPL-3.0-only",
   "peerDependencies": {
+    "@earendil-works/pi-agent-core": ">=0.80.0",
     "@earendil-works/pi-ai": ">=0.80.0",
     "@earendil-works/pi-coding-agent": ">=0.87.0",
     "@earendil-works/pi-tui": ">=0.80.0",

@@ -192,3 +192,27 @@ test("Codex Pool loads through the installed Pi CLI without local SDK dependenci
     rmSync(agentDir, { recursive: true, force: true });
   }
 });
+
+test('btw loads through Pi and registers its commands', () => {
+  const agentDir = mkdtempSync(join(tmpdir(), 'pi-pulse-btw-load-'));
+  try {
+    const dir = join(agentDir, 'btw');
+    cpSync(new URL('../extensions/btw', import.meta.url), dir, { recursive: true });
+    const result = spawnSync(process.env.PI_BIN ?? 'pi', ['--offline', '--mode', 'rpc', '--no-session', '-ne', '-e', join(dir, 'index.ts')], {
+      cwd: agentDir,
+      env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_AGENT_DIR: agentDir, PI_OFFLINE: '1' },
+      input: '{"id":"startup","type":"get_commands"}\n',
+      encoding: 'utf8',
+      timeout: 20_000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    const response = result.stdout.trim().split('\n').map((line) => JSON.parse(line)).find((item) => item.command === 'get_commands');
+    assert.ok(response?.success, result.stderr);
+    const names = response.data.commands.map((command) => command.name);
+    for (const name of ['btw', 'btw:stop', 'btw:clear', 'btw:inject']) assert.ok(names.includes(name), name);
+  } finally {
+    rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
