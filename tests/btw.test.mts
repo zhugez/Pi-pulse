@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import test from 'node:test';
 
 import { createAssistantMessageEventStream, getCurrentTools, normalizeContext } from '@earendil-works/pi-ai';
 import { convertToLlm } from '@earendil-works/pi-coding-agent';
@@ -130,7 +130,8 @@ function harness(replies: Any[], extraTools: Any[] = []) {
       codemode,
       ...extraTools,
     ],
-    getExposure: (name: string) => (name === BRIDGE || name === 'codemode' || extraTools.some((tool) => tool.name === name) ? 'model-only' : 'direct'),
+    getExposure: (name: string) =>
+      name === BRIDGE || name === 'codemode' || extraTools.some((tool) => tool.name === name) ? 'model-only' : 'direct',
   });
   const ask = async (args: string) => {
     const before = notes.length;
@@ -147,14 +148,24 @@ test('btw: direct tools honor read-only annotations', async () => {
     const tool = {
       name: 'inspect',
       annotations: { readOnlyHint: hint },
-      execute: async () => { calls++; return { content: [{ type: 'text', text: 'inspected' }], details: undefined }; },
+      execute: async () => {
+        calls++;
+        return { content: [{ type: 'text', text: 'inspected' }], details: undefined };
+      },
     };
-    const h = harness([
-      assistant([{ type: 'toolCall', id: 'i1', name: 'inspect', arguments: {} }], 'toolUse'),
-      assistant([{ type: 'text', text: 'done' }]),
-    ], [tool]);
+    const h = harness(
+      [
+        assistant([{ type: 'toolCall', id: 'i1', name: 'inspect', arguments: {} }], 'toolUse'),
+        assistant([{ type: 'text', text: 'done' }]),
+      ],
+      [tool],
+    );
     const messages = structuredClone(observed);
-    messages[0].toolsAdded.push({ name: 'inspect', description: 'Inspect', parameters: { type: 'object', properties: {} } });
+    messages[0].toolsAdded.push({
+      name: 'inspect',
+      description: 'Inspect',
+      parameters: { type: 'object', properties: {} },
+    });
     await h.emit('context_with_system', { messages }, h.ctx);
     await h.ask('-r inspect');
     assert.equal(calls, hint === true ? 1 : 0);
@@ -171,7 +182,10 @@ test('btw: symlink aliases share overlap confirmation in both directions', async
     const alias = join(dir, 'alias.ts');
     writeFileSync(target, 'original');
     symlinkSync(target, alias);
-    for (const [main, side] of [[target, alias], [alias, target]]) {
+    for (const [main, side] of [
+      [target, alias],
+      [alias, target],
+    ]) {
       for (const name of ['write', 'edit']) {
         const h = harness([
           assistant([{ type: 'toolCall', id: 'w1', name, arguments: { path: side } }], 'toolUse'),
@@ -183,7 +197,10 @@ test('btw: symlink aliases share overlap confirmation in both directions', async
         await h.emit('tool_result', { toolName: name, input: { path: main }, isError: false }, h.ctx);
         let confirmations = 0;
         h.ctx.hasUI = true;
-        h.ctx.ui.confirm = async () => { confirmations++; return false; };
+        h.ctx.ui.confirm = async () => {
+          confirmations++;
+          return false;
+        };
         await h.ask('change file');
         assert.equal(confirmations, 1);
         assert.equal(h.requests[1].context.messages.at(-1).isError, true);
@@ -201,13 +218,20 @@ test('btw: codemode runs with nested read-only checks and no opaque overlap trac
       assistant([{ type: 'text', text: 'blocked' }]),
     ]);
     const messages = structuredClone(observed);
-    messages[0].toolsAdded.push({ name: 'codemode', description: 'JS', parameters: { type: 'object', properties: {} } });
+    messages[0].toolsAdded.push({
+      name: 'codemode',
+      description: 'JS',
+      parameters: { type: 'object', properties: {} },
+    });
     await h.emit('context_with_system', { messages }, h.ctx);
     await h.emit('tool_result', { toolName: 'codemode', input: {}, isError: false }, h.ctx);
     await h.emit('tool_result', { toolName: 'write', input: { path: 'x' }, isError: false }, h.ctx);
     await h.ask(readonly ? '-r write directly' : 'write directly');
     assert.equal(h.codemodeIds.length, 1);
-    assert.match(h.requests[1].context.messages.at(-1).content[0].text, readonly ? /nested blocked: bash is blocked/ : /nested ran/);
+    assert.match(
+      h.requests[1].context.messages.at(-1).content[0].text,
+      readonly ? /nested blocked: bash is blocked/ : /nested ran/,
+    );
   }
 });
 
@@ -219,10 +243,17 @@ test('btw: explicit writers ask before overlapping main edits', async () => {
     ]);
     const messages = structuredClone(observed);
     await h.emit('context_with_system', { messages }, h.ctx);
-    await h.emit('tool_result', { toolName: 'edit', input: { path: 'x.ts' }, parentToolCallId: 'main-codemode/1', isError: false }, h.ctx);
+    await h.emit(
+      'tool_result',
+      { toolName: 'edit', input: { path: 'x.ts' }, parentToolCallId: 'main-codemode/1', isError: false },
+      h.ctx,
+    );
     let confirmations = 0;
     h.ctx.hasUI = true;
-    h.ctx.ui.confirm = async () => { confirmations++; return allowed; };
+    h.ctx.ui.confirm = async () => {
+      confirmations++;
+      return allowed;
+    };
     await h.ask('overwrite x.ts');
     assert.equal(confirmations, 1);
     const result = h.requests[1].context.messages.at(-1);
@@ -236,7 +267,11 @@ test('btw: read-only blocks code_exec at call time without hiding its declaratio
     assistant([{ type: 'text', text: 'blocked' }]),
   ]);
   const messages = structuredClone(observed);
-  messages[0].toolsAdded.push({ name: 'code_exec', description: 'Host script', parameters: { type: 'object', properties: { code: { type: 'string' } } } });
+  messages[0].toolsAdded.push({
+    name: 'code_exec',
+    description: 'Host script',
+    parameters: { type: 'object', properties: { code: { type: 'string' } } },
+  });
   await h.emit('context_with_system', { messages }, h.ctx);
   await h.ask('-r write directly');
   assert.ok(getCurrentTools(h.requests[0].context.messages).some((tool: Any) => tool.name === 'code_exec'));
@@ -250,7 +285,10 @@ test('btw: unknown nonempty declarations preserve observed tools', async () => {
   await h.emit('context_with_system', { messages: observed }, h.ctx);
   await h.emit('before_provider_request', { payload: { tools: [{ unknown: 'shape' }] } }, h.ctx);
   await h.ask('why?');
-  assert.deepEqual(getCurrentTools(h.requests[0].context.messages).map((tool: Any) => tool.name), ['read', 'write']);
+  assert.deepEqual(
+    getCurrentTools(h.requests[0].context.messages).map((tool: Any) => tool.name),
+    ['read', 'write'],
+  );
 });
 
 test('btw: empty declarations hide every tool', async () => {

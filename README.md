@@ -31,6 +31,7 @@ The collection currently includes two observability extensions, integrated model
 - **Goal** — `/goal` conversational goal planning with tasks, subtasks, persistent progress, and an independent completion auditor.
 - **Todo** — a persistent `todo` tool, `/todos`, and a live task panel above the editor.
 - **Advisor** — an on-demand second opinion through `ask_advisor` and configurable review gates, on a separate model.
+- **[Side questions (`/btw`)](#side-questions-btw)** — ask about the session in a separate thread with access to the main request’s tools.
 
 ## Extension catalog
 

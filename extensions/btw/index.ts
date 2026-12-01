@@ -5,7 +5,6 @@ import {
   runAgentLoop,
   type AgentEvent,
   type AgentMessage,
-  type AgentTool,
   type AgentToolCallOutcome,
   type AgentToolResult,
   type AgentToolUpdateCallback,
