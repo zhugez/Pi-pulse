@@ -56,7 +56,7 @@ export function declaredNames(payload: unknown): Set<string> | undefined {
   const visit = (node: unknown) => {
     if (!node || typeof node !== 'object') return;
     const value = node as Record<string, unknown>;
-    if (Array.isArray(value.tools)) recognized = true;
+    if (Array.isArray(value.tools) && value.tools.length === 0) recognized = true;
     if (typeof value.name === 'string' && (value.parameters || value.input_schema)) {
       recognized = true;
       names.add(value.name);
@@ -86,16 +86,12 @@ export function sideTools(messages: readonly AgentMessage[], run: ToolRunner): A
   }));
 }
 
-const READS = new Set(['read', 'grep', 'find', 'ls']);
-
-export function isReadOnly(name: string, hint?: boolean): boolean {
-  return name !== 'codemode' && name !== 'code_exec' && (READS.has(name) || hint === true);
-}
+const READS = new Set(['read', 'grep', 'find', 'ls', 'codemode']);
 
 export function refusal(name: string, readonly: boolean, readOnlyHint?: boolean): string | undefined {
   // tool_search loads tools into the main session's next request.
   if (name === 'tool_search') return 'tool_search changes the main session. Use codemode searchTools() instead.';
-  if (readonly && !isReadOnly(name, readOnlyHint))
+  if (readonly && (name === 'code_exec' || (!READS.has(name) && readOnlyHint !== true)))
     return `${name} is blocked: this /btw question is read-only.`;
   return undefined;
 }

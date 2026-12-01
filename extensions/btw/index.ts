@@ -31,7 +31,6 @@ import {
   closeToolCalls,
   declaredNames,
   NOTICE,
-  isReadOnly,
   questionText,
   READONLY_TAG,
   refusal,
@@ -111,7 +110,6 @@ class SideChat {
   tui: TUI | undefined;
   loadout: ToolLoadout | undefined;
   calls = 0;
-  context: ExtensionContext | undefined;
   readonly touched = new Set<string>();
   readonly requests = new WeakMap<object, Request>();
 
@@ -151,8 +149,7 @@ class SideChat {
   // with an id under SCOPE, so every call they make reaches the tool_call hook as a side call.
   async runDirect(...[name, args, signal, onUpdate]: Parameters<ToolRunner>) {
     const tool = this.loadout?.registered.find((candidate) => candidate.name === name);
-    const blocked = await this.checkOperation(name, args, this.context!);
-    const reason = blocked?.reason;
+    const reason = refusal(name, this.run?.readonly ?? true);
     if (!tool || reason) return failure(reason ?? `${name} is not available to /btw.`);
     return tool.execute(`${SCOPE}/${++this.calls}`, args as never, signal, onUpdate) as Promise<
       AgentToolResult<unknown>
@@ -227,7 +224,6 @@ class SideChat {
   }
 
   async ask(question: string, readonly: boolean, ctx: ExtensionCommandContext) {
-    this.context = ctx;
     const model = ctx.model;
     if (!model) return ctx.ui.notify('/btw needs a selected model.', 'error');
     const source = this.observed ? 'observed' : 'rebuilt';
@@ -303,35 +299,26 @@ class SideChat {
 
   async checkCall(event: ToolCallEvent, ctx: ExtensionContext): Promise<ToolCallEventResult | undefined> {
     if (!isSide(event)) return undefined;
-    return this.checkOperation(event.toolName, event.input, ctx);
-  }
-
-  async checkOperation(name: string, input: unknown, ctx: ExtensionContext): Promise<ToolCallEventResult | undefined> {
-    const info = this.pi.getAllTools().find((tool) => tool.name === name);
-    const hint = info?.annotations?.readOnlyHint;
-    const reason = refusal(name, this.run?.readonly ?? true, hint);
+    const info = this.pi.getAllTools().find((tool) => tool.name === event.toolName);
+    const reason = refusal(event.toolName, this.run?.readonly ?? true, info?.annotations?.readOnlyHint);
     if (reason) return { block: true, reason };
-    if (isReadOnly(name, hint)) return undefined;
-    const path = WRITERS.has(name) ? filePath(ctx.cwd, (input as Record<string, unknown>)?.path) : undefined;
-    return this.checkOverlap(path, ctx);
+    if (!WRITERS.has(event.toolName)) return undefined;
+    return this.checkOverlap(filePath(ctx.cwd, (event.input as Record<string, unknown>).path), ctx);
   }
 
   async checkOverlap(path: string | undefined, ctx: ExtensionContext): Promise<ToolCallEventResult | undefined> {
-    if (!this.touched.size || (path && !this.touched.has('*') && !this.touched.has(path))) return undefined;
-    const target = path ?? 'files (this tool does not declare its write targets)';
+    if (!path || !this.touched.has(path)) return undefined;
     const allowed =
-      ctx.hasUI && (await ctx.ui.confirm('/btw', `The main agent changed ${target}. Allow this /btw operation?`));
+      ctx.hasUI && (await ctx.ui.confirm('/btw', `The main agent changed ${path}. Let /btw write it too?`));
     return allowed
       ? undefined
-      : { block: true, reason: `The main agent changed ${target} and the user did not allow this /btw operation.` };
+      : { block: true, reason: `The main agent changed ${path} and the user did not allow /btw to write it.` };
   }
 
   noteResult(event: ToolResultEvent, ctx: ExtensionContext) {
-    if (isSide(event)) return;
-    const info = this.pi.getAllTools().find((tool) => tool.name === event.toolName);
-    if (isReadOnly(event.toolName, info?.annotations?.readOnlyHint)) return;
-    const path = WRITERS.has(event.toolName) ? filePath(ctx.cwd, event.input.path) : undefined;
-    this.touched.add(path ?? '*');
+    if (isSide(event) || event.isError || !WRITERS.has(event.toolName)) return;
+    const path = filePath(ctx.cwd, event.input.path);
+    if (path) this.touched.add(path);
   }
 }
 
@@ -372,7 +359,7 @@ export default function btw(pi: ExtensionAPI): void {
 
   pi.registerCommand('btw', {
     description:
-      'Ask a side question; the main thread never sees it. -r: read-only. No question: show or hide the panel.',
+      'Ask a side question; use /btw:inject to share it with the main thread. -r: read-only. No question: toggle the panel.',
     handler: async (args, ctx) => {
       const { question, readonly } = parseArgs(args);
       if (!question) return side.show(ctx, !side.visible);

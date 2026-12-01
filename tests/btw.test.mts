@@ -138,32 +138,32 @@ function harness(replies: Any[]) {
   return { emit, commands, sent, notes, requests, executed, codemodeIds, ctx, ask };
 }
 
-test('btw: direct scripts obey read-only and opaque main-write protection', async () => {
+test('btw: codemode runs with nested read-only checks and no opaque overlap tracking', async () => {
   for (const readonly of [true, false]) {
     const h = harness([
       assistant([{ type: 'toolCall', id: 'k1', name: 'codemode', arguments: {} }], 'toolUse'),
       assistant([{ type: 'text', text: 'blocked' }]),
     ]);
     const messages = structuredClone(observed);
-    messages[0].toolsAdded.push({ name: 'codemode', description: 'JS', parameters: schema });
+    messages[0].toolsAdded.push({ name: 'codemode', description: 'JS', parameters: { type: 'object', properties: {} } });
     await h.emit('context_with_system', { messages }, h.ctx);
-    if (!readonly) await h.emit('tool_result', { toolName: 'bash', input: {}, isError: true }, h.ctx);
+    await h.emit('tool_result', { toolName: 'codemode', input: {}, isError: false }, h.ctx);
+    await h.emit('tool_result', { toolName: 'write', input: { path: 'x' }, isError: false }, h.ctx);
     await h.ask(readonly ? '-r write directly' : 'write directly');
-    assert.deepEqual(h.codemodeIds, []);
-    assert.match(h.requests[1].context.messages.at(-1).content[0].text, readonly ? /read-only/ : /main agent changed/);
+    assert.equal(h.codemodeIds.length, 1);
+    assert.match(h.requests[1].context.messages.at(-1).content[0].text, readonly ? /nested blocked: bash is blocked/ : /nested ran/);
   }
 });
 
-test('btw: shell calls ask before overlapping main edits', async () => {
+test('btw: explicit writers ask before overlapping main edits', async () => {
   for (const allowed of [false, true]) {
     const h = harness([
-      assistant([{ type: 'toolCall', id: 'b1', name: 'bash', arguments: { command: 'overwrite x.ts' } }], 'toolUse'),
+      assistant([{ type: 'toolCall', id: 'b1', name: 'write', arguments: { path: 'x.ts' } }], 'toolUse'),
       assistant([{ type: 'text', text: 'done' }]),
     ]);
     const messages = structuredClone(observed);
-    messages[0].toolsAdded.push({ name: 'bash', description: 'Shell', parameters: schema });
     await h.emit('context_with_system', { messages }, h.ctx);
-    await h.emit('tool_result', { toolName: 'edit', input: { path: 'x.ts' }, isError: false }, h.ctx);
+    await h.emit('tool_result', { toolName: 'edit', input: { path: 'x.ts' }, parentToolCallId: 'main-codemode/1', isError: false }, h.ctx);
     let confirmations = 0;
     h.ctx.hasUI = true;
     h.ctx.ui.confirm = async () => { confirmations++; return allowed; };
@@ -174,6 +174,29 @@ test('btw: shell calls ask before overlapping main edits', async () => {
   }
 });
 
+test('btw: read-only blocks code_exec at call time without hiding its declaration', async () => {
+  const h = harness([
+    assistant([{ type: 'toolCall', id: 'e1', name: 'code_exec', arguments: { code: 'write directly' } }], 'toolUse'),
+    assistant([{ type: 'text', text: 'blocked' }]),
+  ]);
+  const messages = structuredClone(observed);
+  messages[0].toolsAdded.push({ name: 'code_exec', description: 'Host script', parameters: { type: 'object', properties: { code: { type: 'string' } } } });
+  await h.emit('context_with_system', { messages }, h.ctx);
+  await h.ask('-r write directly');
+  assert.ok(getCurrentTools(h.requests[0].context.messages).some((tool: Any) => tool.name === 'code_exec'));
+  const result = h.requests[1].context.messages.at(-1);
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /code_exec is blocked/);
+});
+
+test('btw: unknown nonempty declarations preserve observed tools', async () => {
+  const h = harness([assistant([{ type: 'text', text: 'ok' }])]);
+  await h.emit('context_with_system', { messages: observed }, h.ctx);
+  await h.emit('before_provider_request', { payload: { tools: [{ unknown: 'shape' }] } }, h.ctx);
+  await h.ask('why?');
+  assert.deepEqual(getCurrentTools(h.requests[0].context.messages).map((tool: Any) => tool.name), ['read', 'write']);
+});
+
 test('btw: empty declarations hide every tool', async () => {
   const h = harness([assistant([{ type: 'text', text: 'ok' }])]);
   await h.emit('context_with_system', { messages: observed }, h.ctx);
@@ -181,6 +204,8 @@ test('btw: empty declarations hide every tool', async () => {
   await h.ask('why?');
   assert.deepEqual(getCurrentTools(h.requests[0].context.messages), []);
   assert.equal(declaredNames({ unknown: [] }), undefined);
+  assert.deepEqual(declaredNames({ tools: [] }), new Set());
+  assert.equal(declaredNames({ tools: [{ unknown: 'shape' }] }), undefined);
 });
 
 test('btw: helpers parse flags, strip the bridge, close open calls and refuse side effects', () => {
@@ -195,7 +220,9 @@ test('btw: helpers parse flags, strip the bridge, close open calls and refuse si
   assert.deepEqual([(open[1] as Any).role, (open[1] as Any).toolCallId], ['toolResult', 'a']);
   assert.match(refusal('tool_search', false)!, /main session/);
   assert.match(refusal('bash', true)!, /read-only/);
-  assert.match(refusal('codemode', true)!, /read-only/);
+  assert.equal(refusal('codemode', true), undefined);
+  assert.match(refusal('code_exec', true)!, /read-only/);
+  assert.match(refusal('code_exec', true, true)!, /read-only/);
   assert.equal(refusal('mcp__docs__search', true, true), undefined);
   assert.equal(refusal('bash', false), undefined);
   assert.equal(usageLine([assistant([], 'aborted')], 'observed'), 'stopped');
@@ -297,13 +324,13 @@ test('btw: payload declarations decide hidden tools, and codemode runs directly 
   await h.emit('before_provider_request', { payload: responses }, h.ctx);
   await h.emit('before_provider_request', { payload: { tools: [] } }, h.ctx);
 
-  await h.ask('touch x through codemode');
+  await h.ask('-r touch x through codemode');
   assert.deepEqual(
     getCurrentTools(h.requests[0].context.messages).map((tool: Any) => tool.name),
     ['codemode'],
   );
   assert.equal(h.codemodeIds.length, 1);
   assert.ok(h.codemodeIds[0].startsWith(`${SCOPE}/`));
-  assert.match(h.requests[1].context.messages.at(-1).content[0].text, /nested ran/);
+  assert.match(h.requests[1].context.messages.at(-1).content[0].text, /nested blocked: bash is blocked/);
   assert.deepEqual(h.executed, [], 'codemode does not go through the nested-call API');
 });
