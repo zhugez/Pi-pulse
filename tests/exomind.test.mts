@@ -31,6 +31,15 @@ test('exomind: execExom runs exom from PATH and reports a missing binary', async
     { mode: 0o755 },
   );
   assert.deepEqual(await execExom(['--version']), { exitCode: 0, stdout: 'exom fixture\n', stderr: '' });
+  writeFileSync(join(dir, 'exom'), '#!/bin/sh\nprintf failed >&2\nexit 7\n', { mode: 0o755 });
+  assert.deepEqual(await execExom(['--version']), { exitCode: 7, stdout: '', stderr: 'failed' });
+  writeFileSync(join(dir, 'exom'), '#!/bin/sh\nprintf partial\nprintf diagnostic >&2\nkill -TERM $$\n', { mode: 0o755 });
+  assert.deepEqual(await execExom(['--version']), { exitCode: 1, stdout: 'partial', stderr: 'diagnostic\nexom terminated by SIGTERM' });
+  const tools = new Map<string, any>();
+  registerExoMind({ registerTool: (def: any) => tools.set(def.name, def), registerCommand: () => {}, on: () => {} } as any);
+  const capture = await tools.get('exom_capture').execute('synthetic', { input: 'synthetic' });
+  assert.equal(capture.details.ok, false);
+  assert.match(capture.content[0].text, /SIGTERM/);
 });
 
 test("exomind: registers tools and commands with Pi ExtensionAPI", () => {

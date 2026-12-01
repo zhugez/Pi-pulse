@@ -1566,53 +1566,6 @@ export function renderCodexPoolFooter(data: UsageData, theme: { fg(color: string
 	return joinParts([nameTag, account.error ? theme.fg("warning", `⚠ ${account.error}`) : codexCfg.render(account, theme, undefined, style)].filter(Boolean), theme);
 }
 
-export const alpakyrosPoolCfg: ProviderCfg = {
-	id: "alpakyros-pool",
-	sharedCache: false,
-	async fetchUsage(signal) {
-		let config: { baseUrl: string; keys: string[] };
-		try {
-			config = JSON.parse(fs.readFileSync(path.join(getAgentDir(), "alpakyros-pool.json"), "utf8"));
-		} catch { throw new MissingCredentialError("no private configuration for alpakyros-pool"); }
-		let url: URL;
-		try { url = new URL(config.baseUrl); }
-		catch { throw new MissingCredentialError("invalid private configuration for alpakyros-pool"); }
-		if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash ||
-			!Array.isArray(config.keys) || !config.keys.length ||
-			config.keys.some((key) => typeof key !== "string" || !key.trim())) {
-			throw new MissingCredentialError("invalid private configuration for alpakyros-pool");
-		}
-		url.pathname = "/api/v1/keys/status";
-		const windows: Record<string, number> = {};
-		const states: string[] = [];
-		for (const [index, key] of [...new Set(config.keys)].entries()) {
-			const res = await fetch(url, {
-				method: "POST", redirect: "error",
-				headers: { "Content-Type": "application/json", Accept: "application/json" },
-				body: JSON.stringify({ key }),
-				signal: anySignal(signal, AbortSignal.timeout(10_000)),
-			});
-			if (!res.ok) throw new Error(`alpakyros-pool status HTTP ${res.status}`);
-			let data: Record<string, unknown> | undefined;
-			try { data = asRecord(await res.json()); }
-			catch { throw new Error("alpakyros-pool returned invalid status data"); }
-			const state = data?.state;
-			if (typeof state !== "string" || !/^[a-z_-]{1,32}$/.test(state)) {
-				throw new Error("alpakyros-pool returned no key state");
-			}
-			const label = `Key ${index + 1} ${state}`;
-			states.push(`${label}${data?.is_unlimited === true ? " · unlimited" : ""}`);
-			const remaining = normalizePercent(asRecord(data?.key_quota)?.remaining_percentage);
-			if (remaining !== undefined && data?.is_unlimited !== true) windows[label] = 100 - remaining;
-		}
-		return { windows, plan: states.join("; ") };
-	},
-	render(data, theme, modelId, style) {
-		return joinParts([theme.fg("dim", data.plan ?? "Alpakyros Pool"),
-			codexCfg.render(data, theme, modelId, style)].filter(Boolean), theme);
-	},
-};
-
 /** codex-lb /v1/usage reports used credits, not account_pool_usage's remaining %. */
 export function parseCodexLbUsage(value: unknown): UsageData {
 	const json = asRecord(value);
@@ -2105,7 +2058,6 @@ export const usageProviderCfgs: readonly ProviderCfg[] = [
 	opencodeCfg,
 	codexCfg,
 	codexPoolCfg,
-	alpakyrosPoolCfg,
 	antigravityCfg,
 	claudeCliCfg,
 	deepseekCfg,

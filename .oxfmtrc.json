@@ -5,5 +5,5 @@
   "trailingComma": "all",
   "sortImports": true,
   "sortPackageJson": true,
-  "ignorePatterns": ["node_modules/**", ".pi/**", "dist/**", "pnpm-lock.yaml"]
+  "ignorePatterns": ["node_modules/**", ".pi/**", "dist/**", "bun.lock"]
 }

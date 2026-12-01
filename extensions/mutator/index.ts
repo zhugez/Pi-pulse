@@ -8,7 +8,7 @@ import { resolveExecutable, runProcess } from '../gates/process.ts';
 //   /mutator                 # --changed: git additions and edits
 //   /mutator --scan src/core # list mutation sites, run no tests
 //   /mutator src/core        # one file or directory
-//   /mutator --test-command "pnpm test" src/core
+//   /mutator --test-command "bun run test" src/core
 //
 //   PI_MUTATOR=/path/to/mutator        override binary discovery
 //   PI_MUTATOR_TIMEOUT_MS=600000       default 15 minutes

@@ -15,7 +15,7 @@ The collection currently includes two observability extensions, integrated model
 - **CRAP gate** — `/crap` scores every function with [unclebob/crapper](https://github.com/unclebob/crapper) and reports the ones over CRAP 10.
 - **Comment checker** — runs `@code-yeongyu/comment-checker` after `write`/`edit`/`multiedit`/`apply_patch` and appends its warnings to the tool result.
 - **Code Lens (`code_inspect`)** — real-time in-flight diagnostics, read-guard protection against unread file edits, and symbol outline extraction.
-- **Code Mode (`code_exec`)** — programmatically orchestrate file reads, shell commands, and data processing in an async sandbox without context bloat.
+- **Code Mode (`code_exec`)** — programmatically orchestrate file reads, shell commands, and data processing in the Pi process without context bloat.
 - **Codex Pool** — native multi-account pooling for OpenAI Codex (ChatGPT Plus/Pro), session stickiness, bounded failover, and private 0600 persistence.
 - **[Numes Pool](#numes-pool)** — rotate local Numes API keys, skip keys rejected with HTTP 401, and respect shared rate limits.
 - **Subscription usage** — provider quota, reset countdowns, and DeepSeek balance/peak pricing.
@@ -58,6 +58,23 @@ A model that repeats the same call with identical arguments is not making progre
 - **Never blocks nested calls** (`ctx.executeTool` / codemode subcalls), which cannot re-plan mid-script.
 - **Toggle**: `PI_LOOP_GUARD=0`.
 
+### Subdirectory context
+
+Pi loads `AGENTS.md` (or `CLAUDE.md`) only from the agent directory, the working directory and its parents. When the model reads a file deeper in the tree, this appends the context files of the directories between the working directory and that file to the read result.
+
+- **Once per context**: a file already in the current context is not added again. After compaction or a branch switch drops it, the next read adds it again.
+- **Scripts**: reads inside `codemode` or `code_exec` are returned unchanged, so a script can still parse them; the context files are added to the script's own result.
+- **Skipped**: directories inside `node_modules`, files outside the working directory, and failed reads. Each file is capped at 20,000 characters.
+- **Toggle**: `PI_SUBDIR_CONTEXT=0`.
+
+### Ready notification
+
+When a run settles in the TUI (no retry, compaction or queued prompt follows, and it was not aborted with Escape), this sends a desktop notification naming the project.
+
+- **Windows and WSL in Windows Terminal**: a Windows toast through `powershell.exe`.
+- **Kitty**: OSC 99. **Ghostty, iTerm2, WezTerm, rxvt-unicode**: OSC 777. Other terminals ignore the sequence; inside tmux it needs passthrough.
+- **Toggle**: `PI_NOTIFY=0`.
+
 ### CRAP gate (`/crap`)
 
 The numeric half of [ub-mode](https://github.com/unclebob/ub-mode): `CRAP = CC² × (1 − coverage)³ + CC`, and every function should stay under **10**. Because CRAP is never lower than CC, the gate also rejects any function whose cyclomatic complexity is above 10 — even fully covered.
@@ -82,7 +99,7 @@ The other half of [ub-mode](https://github.com/unclebob/ub-mode): a mutant survi
 /mutator                      # --changed: git additions and edits
 /mutator --scan src/core      # list mutation sites, run no tests (instant)
 /mutator src/core             # one file or directory
-/mutator --test-command "pnpm test" src/core
+/mutator --test-command "bun run test" src/core
 ```
 
 - **Slower than `/crap` by an order of magnitude** — each mutant re-runs the tests. Start with one file or `--scan`.
@@ -134,11 +151,12 @@ Native in-flight code intelligence and diagnostics for Pi without external heavy
 
 ### Code Mode (`code_exec`)
 
-A programmable execution tool for Pi. Instead of making multiple sequential tool calls that flood the conversation context with raw data dumps, `code_exec` runs an asynchronous JavaScript snippet in an isolated sandbox and returns only the final result and console output.
+A programmable execution tool for Pi. `code_exec` runs asynchronous JavaScript in the Pi process and returns the final result and console output. Use it to combine operations and filter intermediate data before returning it to the model.
 
 - **Available globals**: `fs` (`readFile`, `writeFile`, `readdir`, `stat`, `exists`), `exec(cmd, args)`, `console.log(...)`, `cwd`, `path`, `Promise`, `JSON`.
 - **Slash command**: `/code-exec <code...>` for testing code snippets directly from the prompt editor.
-- **Safety**: Execution timeouts (`timeoutMs`), output truncation guard, and signal-aware cancellation.
+- **Permissions and hooks**: Code has the Pi process permissions and can access Node globals. Direct `fs` and `exec` helpers do not emit nested tool calls, so hooks attached to `read`, `write`, `edit`, or `bash` do not inspect those operations. Hooks can still inspect or block the outer `code_exec` tool call.
+- **Controls**: Timeouts (`timeoutMs`) and cancellation are cooperative. They cannot interrupt synchronous JavaScript or undo I/O that already started. Return values are truncated; console logs are not capped.
 
 ### Codex Pool
 
@@ -388,11 +406,11 @@ Reload an active Pi session with:
 
 ## Development
 
-Requires Node.js 22.15.0 or newer.
+Requires [Bun](https://bun.sh) 1.4.4 or newer for dependencies and scripts, and Node.js 22.15.0 or newer: Pi runs extensions on Node, so the test suite runs there too.
 
 ```bash
-npm install
-npm run check
+bun install
+bun run check
 ```
 
 Performance changes go through the benchmark gate, which compares median **and** p95 against `bench/baseline.json` (5% relative tolerance, 1 ms absolute floor):

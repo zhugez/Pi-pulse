@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Remove the WorkBuddy and Alpakyros Pool providers, their `/workbuddy` command and the Alpakyros usage entry.
+- Use Bun instead of pnpm for installs, scripts and CI (`bun install`, `bun run check`). Tests and Pi still run on Node.
+- Add subdirectory context: reading a file below the working directory appends the `AGENTS.md` or `CLAUDE.md` files of the directories in between, once per context. `PI_SUBDIR_CONTEXT=0` turns it off.
+- Add a desktop notification when a TUI run settles. `PI_NOTIFY=0` turns it off.
+
 ## [1.3.0] - 2026-12-01
 
 - Move the shared skill collection from Pi Capsule into Pulse. Keep bundled scripts and references with each skill.

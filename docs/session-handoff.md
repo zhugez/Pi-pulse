@@ -53,7 +53,7 @@ The summary request has a deadline and is cancelled when its source runtime shut
 Run from the Pi Pulse repository:
 
 ```sh
-pnpm test
+bun run test
 node scripts/verify-session-handoff.mjs
 node scripts/verify-session-handoff.mjs --live
 ```

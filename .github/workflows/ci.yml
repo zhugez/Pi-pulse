@@ -15,12 +15,12 @@ jobs:
         node-version: [24]
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: oven-sh/setup-bun@v2
         with:
-          version: 12.14.0
+          bun-version: 1.4.4
+      # Pi runs extensions on Node, so tests still execute under Node.
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm run check
+      - run: bun install --frozen-lockfile
+      - run: bun run check

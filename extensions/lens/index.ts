@@ -3,7 +3,7 @@ import { Type } from "typebox";
 import * as fsPromises from "node:fs/promises";
 import * as path from "node:path";
 import { checkFileDiagnostics, formatDiagnostics } from "./diagnostics.ts";
-import { extractSymbols, type CodeSymbol } from "./symbols.ts";
+import { extractSymbols } from "./symbols.ts";
 import { ReadGuardTracker } from "./read-guard.ts";
 
 export { checkFileDiagnostics, formatDiagnostics } from "./diagnostics.ts";
@@ -21,23 +21,23 @@ export default function registerLens(pi: ExtensionAPI): void {
   });
 
   // Track pre-modification existence BEFORE tool modifies disk
-  pi.on("tool_call", (event) => {
+  pi.on("tool_call", (event, ctx) => {
     if (event.toolName === "edit" || event.toolName === "write") {
       const targetPath = (event.input as { path?: string })?.path;
       if (typeof targetPath === "string") {
-        const check = readGuard.checkPreModification(targetPath);
+        const check = readGuard.checkPreModification(targetPath, ctx.cwd);
         pendingModifications.set(event.toolCallId, { targetPath, ...check });
       }
     }
   });
 
   // Post-execution handler: only mark read on success, warn based on pre-modification state
-  pi.on("tool_result", async (event) => {
+  pi.on("tool_result", async (event, ctx) => {
     // 1. Mark read ONLY when read tool succeeds
     if (event.toolName === "read" && !event.isError) {
       const targetPath = (event.input as { path?: string })?.path;
       if (typeof targetPath === "string") {
-        readGuard.markRead(targetPath);
+        readGuard.markRead(targetPath, ctx.cwd);
       }
       return;
     }
@@ -51,17 +51,17 @@ export default function registerLens(pi: ExtensionAPI): void {
         // Read-guard check based on pre-execution state
         const pending = pendingModifications.get(event.toolCallId);
         if (pending?.shouldWarn) {
-          const relPath = path.relative(process.cwd(), readGuard.normalize(targetPath));
+          const relPath = path.relative(ctx.cwd, readGuard.normalize(targetPath, ctx.cwd));
           notices.push(`[read-guard] Note: '${relPath}' was modified without prior read in this session. Verify lines to avoid accidental overwrite.`);
         }
         pendingModifications.delete(event.toolCallId);
 
         // Mark as read now since it was successfully written
-        readGuard.markRead(targetPath);
+        readGuard.markRead(targetPath, ctx.cwd);
 
         // Diagnostics check
         try {
-          const resolvedPath = path.isAbsolute(targetPath) ? targetPath : path.resolve(process.cwd(), targetPath);
+          const resolvedPath = path.isAbsolute(targetPath) ? targetPath : path.resolve(ctx.cwd, targetPath);
           const content = await fsPromises.readFile(resolvedPath, "utf8");
           const findings = await checkFileDiagnostics(targetPath, content);
           if (findings.length > 0) {

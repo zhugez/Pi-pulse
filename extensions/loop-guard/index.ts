@@ -67,6 +67,8 @@ export class LoopGuard {
     options: { nested?: boolean; enabled?: boolean } = {},
   ): LoopGuardVerdict | undefined {
     if (options.enabled === false) return undefined;
+    // Nested calls must not touch the run state, or they would count toward the next model-issued call.
+    if (options.nested) return undefined;
 
     const signature = canonicalSignature(toolName, input);
     if (signature === this.lastSignature) {
@@ -79,7 +81,6 @@ export class LoopGuard {
 
     const threshold = this.blocks > 0 ? ESCALATED_RUN_THRESHOLD : IDENTICAL_RUN_THRESHOLD;
     if (this.runLength < threshold) return undefined;
-    if (options.nested) return undefined;
 
     this.blocks += 1;
     // Let the next attempt through so a blocked call cannot deadlock the run;
@@ -117,6 +118,21 @@ export default function registerLoopGuard(pi: ExtensionAPI): void {
   const guard = new LoopGuard();
 
   pi.on('session_start', () => {
+    guard.reset();
+  });
+
+  // A user prompt can follow edits the model never saw, so the same call may now give a
+  // different result. Reset when that prompt enters the transcript, not when it is queued:
+  // a queued prompt must not grant the running loop a fresh budget. Extension-sent input
+  // (pi.sendUserMessage continuations) keeps counting.
+  let promptPending = false;
+  pi.on('input', (event) => {
+    if (event.source !== 'extension') promptPending = true;
+    return undefined;
+  });
+  pi.on('message_start', (event) => {
+    if (!promptPending || event.message.role !== 'user') return;
+    promptPending = false;
     guard.reset();
   });
 

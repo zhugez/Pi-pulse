@@ -95,7 +95,9 @@ export const registerToolLifecycle = ({
       return;
     }
 
-    loadConfig(ctx);
+    if (!loadConfigOrSkipGating(ctx)) {
+      return;
+    }
 
     if (
       !advisorToolsEnabledRef ||

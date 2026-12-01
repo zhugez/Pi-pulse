@@ -1,0 +1,3 @@
+[install]
+# Supply-chain delay carried over from the pnpm setup: only resolve versions published at least one day ago.
+minimumReleaseAge = 86400

@@ -33,8 +33,8 @@ export function execExom(args: string[], cwd?: string): Promise<ExomResult> {
       resolve({ stdout, stderr: err.message, exitCode: 1 });
     });
 
-    proc.on("close", (exitCode) => {
-      resolve({ stdout, stderr, exitCode: exitCode ?? 0 });
+    proc.on("close", (exitCode, signal) => {
+      resolve({ stdout, stderr: signal ? `${stderr}${stderr ? "\n" : ""}exom terminated by ${signal}` : stderr, exitCode: exitCode ?? 1 });
     });
   });
 }

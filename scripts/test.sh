@@ -11,7 +11,7 @@ ln -s "$PWD/node_modules" "$check_dir/node_modules"
   --target ES2022 \
   --module NodeNext \
   --moduleResolution NodeNext \
-  --lib ES2022 \
+  --lib ES2024 \
   --strict \
   --esModuleInterop \
   --skipLibCheck \

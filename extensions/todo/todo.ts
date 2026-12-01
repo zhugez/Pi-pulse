@@ -82,13 +82,13 @@ export function registerTodoTool(pi: ExtensionAPI): void {
 
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			const result = applyTaskMutation(getState(sid(ctx)), params.action, params as TaskMutationParams);
-			commitState(sid(ctx), result.state);
 			const toolResult = buildToolResult(params.action, params as TaskMutationParams, result.state, result.op);
 			// Persist the snapshot as a custom entry on the calling session's branch, however the
 			// tool was reached: a call made through another tool (`ctx.executeTool`, e.g. codemode)
 			// never lands as a standalone `toolResult`, so its `details` alone would not survive
 			// replay. Pi's own codemode persists its `store()` the same way.
 			if (changesState(result.op)) pi.appendEntry(STATE_ENTRY_TYPE, toolResult.details);
+			commitState(sid(ctx), result.state);
 			return toolResult;
 		},
 

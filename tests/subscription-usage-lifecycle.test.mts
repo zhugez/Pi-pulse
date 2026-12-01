@@ -7,7 +7,6 @@ import registerFastMode from "../extensions/fast-mode/index.ts";
 import { visibleWidth, type Component } from "@earendil-works/pi-tui";
 import subscriptionUsage, {
 	antigravityCfg,
-	alpakyrosPoolCfg,
 	claudeCliCfg,
 	codexCfg,
 	codexPoolCfg,
@@ -46,7 +45,6 @@ function harness(t: TestContext, mode = "bars", codexLbProviders: string[] = [],
 	const providerFetches = {
 		"opencode-go": t.mock.method(opencodeCfg, "fetchUsage", async () => ({ windows: { rolling: 5 } })),
 		"openai-codex": fetch,
-		"alpakyros-pool": t.mock.method(alpakyrosPoolCfg, "fetchUsage", async () => ({ windows: {}, plan: "Key 1 inactive · unlimited" })),
 		"codex-pool": t.mock.method(codexPoolCfg, "fetchUsage", async () => ({ windows: { "account 5h": 20 } })),
 		antigravity: t.mock.method(antigravityCfg, "fetchUsage", async () => ({ windows: { "gemini-5h": 8 } })),
 		"claude-cli": t.mock.method(claudeCliCfg, "fetchUsage", async () => ({ windows: { "5h": 10 } })),

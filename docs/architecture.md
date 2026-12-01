@@ -46,7 +46,7 @@ not a locking mechanism.
 
 ## Verification
 
-Run `npm run check` for type checking and all tests. Cache tests exercise the
+Run `bun run check` for type checking and all tests. Cache tests exercise the
 module's read/write interface using temporary directories, including overlapping
 updates, external updates, malformed files, recovery after write failure, and
 replacement fallback. Provider and lifecycle tests exercise the extension's

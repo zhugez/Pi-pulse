@@ -6,7 +6,7 @@ import * as path from "node:path";
 
 export interface CodeSnippetHelpers {
   cwd: string;
-  exec: (command: string, args?: string[]) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
+  exec: (command: string, args?: string[], signal?: AbortSignal) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
   timeoutMs?: number;
   signal?: AbortSignal;
 }
@@ -31,8 +31,8 @@ function truncateOutput(text: string, maxLen = MAX_OUTPUT_CHARS): string {
 const MAX_EXEC_BUFFER_BYTES = 64 * 1024 * 1024;
 
 function makeExecHelper(pi: ExtensionAPI) {
-  return async (cmd: string, args: string[] = []) => {
-    const options = { maxBuffer: MAX_EXEC_BUFFER_BYTES };
+  return async (cmd: string, args: string[] = [], signal?: AbortSignal) => {
+    const options = { maxBuffer: MAX_EXEC_BUFFER_BYTES, signal };
     const res = args.length > 0
       ? await pi.exec(cmd, args, options)
       : await pi.exec("bash", ["-c", cmd], options);
@@ -50,6 +50,8 @@ export async function runCodeSnippet(
   code: string,
   helpers: CodeSnippetHelpers,
 ): Promise<CodeSnippetExecution> {
+  helpers.signal?.throwIfAborted();
+  const abortController = new AbortController();
   const timeoutMs = helpers.timeoutMs ?? 30_000;
   const logs: string[] = [];
   const startTime = Date.now();
@@ -71,22 +73,27 @@ export async function runCodeSnippet(
 
   const safeFs = {
     readFile: (filePath: string, encoding: BufferEncoding = "utf8") => {
+      abortController.signal.throwIfAborted();
       const resolved = path.isAbsolute(filePath) ? filePath : path.resolve(helpers.cwd, filePath);
       return fsPromises.readFile(resolved, { encoding });
     },
     writeFile: (filePath: string, data: string | Uint8Array, encoding: BufferEncoding = "utf8") => {
+      abortController.signal.throwIfAborted();
       const resolved = path.isAbsolute(filePath) ? filePath : path.resolve(helpers.cwd, filePath);
       return fsPromises.writeFile(resolved, data, { encoding });
     },
     readdir: (dirPath = ".") => {
+      abortController.signal.throwIfAborted();
       const resolved = path.isAbsolute(dirPath) ? dirPath : path.resolve(helpers.cwd, dirPath);
       return fsPromises.readdir(resolved);
     },
     stat: (targetPath: string) => {
+      abortController.signal.throwIfAborted();
       const resolved = path.isAbsolute(targetPath) ? targetPath : path.resolve(helpers.cwd, targetPath);
       return fsPromises.stat(resolved);
     },
     exists: (targetPath: string) => {
+      abortController.signal.throwIfAborted();
       const resolved = path.isAbsolute(targetPath) ? targetPath : path.resolve(helpers.cwd, targetPath);
       return existsSync(resolved);
     },
@@ -105,43 +112,40 @@ export async function runCodeSnippet(
 ${code}`,
   );
 
-  const abortController = new AbortController();
   const timeoutTimer = setTimeout(() => {
     abortController.abort(new Error(`Code execution timed out after ${timeoutMs}ms`));
   }, timeoutMs);
 
-  if (helpers.signal) {
-    helpers.signal.addEventListener("abort", () => {
-      clearTimeout(timeoutTimer);
-      abortController.abort(helpers.signal?.reason || new Error("Code execution cancelled"));
-    }, { once: true });
-  }
+  const onAbort = () => abortController.abort(helpers.signal?.reason ?? new Error("Code execution cancelled"));
+  helpers.signal?.addEventListener("abort", onAbort, { once: true });
 
   try {
-    const execPromise = runner(
-      safeFs,
-      helpers.exec,
-      customConsole,
-      helpers.cwd,
-      path,
-    );
-
     const raceAbort = new Promise<never>((_, reject) => {
       abortController.signal.addEventListener("abort", () => {
         reject(abortController.signal.reason);
       }, { once: true });
     });
 
+    const execPromise = runner(
+      safeFs,
+      (command: string, args?: string[]) => {
+        abortController.signal.throwIfAborted();
+        return helpers.exec(command, args, abortController.signal);
+      },
+      customConsole,
+      helpers.cwd,
+      path,
+    );
+
     const result = await Promise.race([execPromise, raceAbort]);
-    clearTimeout(timeoutTimer);
     return {
       result,
       logs,
       durationMs: Date.now() - startTime,
     };
-  } catch (error) {
+  } finally {
     clearTimeout(timeoutTimer);
-    throw error;
+    helpers.signal?.removeEventListener("abort", onAbort);
   }
 }
 
@@ -170,12 +174,13 @@ export default function registerCodeMode(pi: ExtensionAPI): void {
     name: "code_exec",
     label: "Code Execution (Code Mode)",
     description:
-      "Execute an async JavaScript snippet in a sandbox to orchestrate file operations, commands, and data processing in a single turn without flooding the conversation context with intermediate tool outputs.",
+      "Run async JavaScript in the Pi process to orchestrate file operations, commands, and data processing. Code uses host process permissions. Direct fs/exec helpers do not emit nested tool calls.",
     promptSnippet: "Execute programmatic async JavaScript to orchestrate operations without context bloat",
     promptGuidelines: [
       "Use code_exec when you need to perform multiple reads, checks, searches, or commands in parallel or sequentially and only need the final filtered summary.",
       "The code runs as an async function body. Top-level 'await' and 'return' are supported.",
       "Available globals: 'fs' (readFile, writeFile, readdir, stat, exists), 'exec(cmd, args)', 'console.log(...)', 'cwd', 'path', 'Promise', 'JSON'.",
+      "Code runs in the Pi process with its permissions. Direct fs/exec helpers bypass per-tool read/write/bash hooks.",
       "Always return the final filtered data or summary instead of dumping raw file trees or full bodies.",
     ],
     parameters: Type.Object({

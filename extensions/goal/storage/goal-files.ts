@@ -141,8 +141,9 @@ async function tryParsePoolSnapshotAsync(filePath: string): Promise<PoolSnapshot
 
 function hydratePoolFromSnapshot(snapshot: PoolSnapshot): Map<string, GoalRecord> {
 	const pool = new Map<string, GoalRecord>();
-	for (const goal of snapshot.goals) {
-		if (goal.status === "complete") continue; // matches scanActiveGoalFiles
+	for (const raw of snapshot.goals) {
+		const goal = normalizeGoalRecord(raw);
+		if (!goal || goal.status === "complete") continue;
 		pool.set(goal.id, goal);
 	}
 	return pool;
@@ -185,7 +186,7 @@ async function writePoolSnapshotAsync(ctx: GoalFileContext, root: string, goals:
 function updatePoolSnapshotSync(ctx: GoalFileContext, root: string, mutate: (goals: GoalRecord[]) => GoalRecord[]): void {
 	const snapshot = readPoolSnapshotSync(ctx, root);
 	if (!snapshot) return; // no snapshot yet — next cold read does a full scan + write
-	snapshot.goals = mutate(snapshot.goals);
+	snapshot.goals = mutate(Array.from(hydratePoolFromSnapshot(snapshot).values()));
 	try {
 		const rootStat = fs.lstatSync(root);
 		snapshot.dirMtimeMs = rootStat.mtimeMs;

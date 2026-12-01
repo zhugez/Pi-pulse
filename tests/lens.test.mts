@@ -189,6 +189,46 @@ test("lens: ReadGuardTracker lifecycle accurately distinguishes new vs existing 
   }
 });
 
+
+
+test("lens: hooks use the session workspace for guards and post-write diagnostics", async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), "lens-workspace-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  await writeFile(join(cwd, "config.json"), '{broken');
+  const handlers = new Map<string, (event: any, ctx: any) => any>();
+  registerLens({ on: (name: string, handler: any) => handlers.set(name, handler), registerTool() {}, registerCommand() {} } as any);
+  const ctx = { cwd };
+  const call = { toolName: "write", toolCallId: "unread", input: { path: "config.json" } };
+  await handlers.get("tool_call")!(call, ctx);
+  const result = { ...call, isError: false, content: [] as { type: string; text: string }[] };
+  await handlers.get("tool_result")!(result, ctx);
+  assert.match(JSON.stringify(result.content), /read-guard/);
+  assert.match(JSON.stringify(result.content), /JSON syntax error/);
+  await handlers.get("tool_result")!({ toolName: "read", input: { path: "config.json" }, isError: false }, ctx);
+  await handlers.get("tool_call")!({ ...call, toolCallId: "read" }, ctx);
+  const after = { ...result, toolCallId: "read", content: [] as { type: string; text: string }[] };
+  await handlers.get("tool_result")!(after, ctx);
+  assert.doesNotMatch(JSON.stringify(after.content), /read-guard/);
+  assert.match(JSON.stringify(after.content), /JSON syntax error/);
+
+  const otherCwd = await mkdtemp(join(tmpdir(), "lens-other-workspace-"));
+  t.after(() => rm(otherCwd, { recursive: true, force: true }));
+  await writeFile(join(otherCwd, "config.json"), '{}');
+  const otherCtx = { cwd: otherCwd };
+  await handlers.get("tool_call")!({ ...call, toolCallId: "other" }, otherCtx);
+  const other = { ...result, toolCallId: "other", content: [] as { type: string; text: string }[] };
+  await handlers.get("tool_result")!(other, otherCtx);
+  assert.match(JSON.stringify(other.content), /read-guard/);
+  assert.doesNotMatch(JSON.stringify(other.content), /JSON syntax error/);
+
+  await handlers.get("session_start")!({}, ctx);
+  await handlers.get("tool_call")!({ ...call, toolCallId: "reset" }, ctx);
+  const reset = { ...result, toolCallId: "reset", content: [] as { type: string; text: string }[] };
+  await handlers.get("tool_result")!(reset, ctx);
+  assert.match(JSON.stringify(reset.content), /read-guard/);
+  assert.match(JSON.stringify(reset.content), /JSON syntax error/);
+});
+
 test("lens: registers tools, commands, and event listeners in Pi ExtensionAPI", () => {
   const events: Record<string, ((...args: unknown[]) => unknown)[]> = {};
   const tools: any[] = [];
