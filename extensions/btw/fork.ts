@@ -49,13 +49,22 @@ export function closeToolCalls(messages: readonly AgentMessage[]): AgentMessage[
   return [...messages, ...placeholders];
 }
 
-/** Tool names a provider payload declares: objects with a name and a schema (Responses, Completions, Anthropic). */
-export function declaredNames(payload: unknown, names = new Set<string>()): Set<string> {
-  if (!payload || typeof payload !== 'object') return names;
-  const value = payload as Record<string, unknown>;
-  if (typeof value.name === 'string' && (value.parameters || value.input_schema)) names.add(value.name);
-  for (const child of Object.values(value)) declaredNames(child, names);
-  return names;
+/** Tool names a provider verification test vector declares: objects with a name and a schema (Responses, Completions, Anthropic). */
+export function declaredNames(payload: unknown): Set<string> | undefined {
+  const names = new Set<string>();
+  let recognized = false;
+  const visit = (node: unknown) => {
+    if (!node || typeof node !== 'object') return;
+    const value = node as Record<string, unknown>;
+    if (Array.isArray(value.tools)) recognized = true;
+    if (typeof value.name === 'string' && (value.parameters || value.input_schema)) {
+      recognized = true;
+      names.add(value.name);
+    }
+    for (const child of Object.values(value)) visit(child);
+  };
+  visit(payload);
+  return recognized ? names : undefined;
 }
 
 export type ToolRunner = (
@@ -77,12 +86,16 @@ export function sideTools(messages: readonly AgentMessage[], run: ToolRunner): A
   }));
 }
 
-const READS = new Set(['read', 'grep', 'find', 'ls', 'codemode']);
+const READS = new Set(['read', 'grep', 'find', 'ls']);
+
+export function isReadOnly(name: string, hint?: boolean): boolean {
+  return name !== 'codemode' && name !== 'code_exec' && (READS.has(name) || hint === true);
+}
 
 export function refusal(name: string, readonly: boolean, readOnlyHint?: boolean): string | undefined {
   // tool_search loads tools into the main session's next request.
   if (name === 'tool_search') return 'tool_search changes the main session. Use codemode searchTools() instead.';
-  if (readonly && !READS.has(name) && readOnlyHint !== true)
+  if (readonly && !isReadOnly(name, readOnlyHint))
     return `${name} is blocked: this /btw question is read-only.`;
   return undefined;
 }

@@ -138,6 +138,51 @@ function harness(replies: Any[]) {
   return { emit, commands, sent, notes, requests, executed, codemodeIds, ctx, ask };
 }
 
+test('btw: direct scripts obey read-only and opaque main-write protection', async () => {
+  for (const readonly of [true, false]) {
+    const h = harness([
+      assistant([{ type: 'toolCall', id: 'k1', name: 'codemode', arguments: {} }], 'toolUse'),
+      assistant([{ type: 'text', text: 'blocked' }]),
+    ]);
+    const messages = structuredClone(observed);
+    messages[0].toolsAdded.push({ name: 'codemode', description: 'JS', parameters: schema });
+    await h.emit('context_with_system', { messages }, h.ctx);
+    if (!readonly) await h.emit('tool_result', { toolName: 'bash', input: {}, isError: true }, h.ctx);
+    await h.ask(readonly ? '-r write directly' : 'write directly');
+    assert.deepEqual(h.codemodeIds, []);
+    assert.match(h.requests[1].context.messages.at(-1).content[0].text, readonly ? /read-only/ : /main agent changed/);
+  }
+});
+
+test('btw: shell calls ask before overlapping main edits', async () => {
+  for (const allowed of [false, true]) {
+    const h = harness([
+      assistant([{ type: 'toolCall', id: 'b1', name: 'bash', arguments: { command: 'overwrite x.ts' } }], 'toolUse'),
+      assistant([{ type: 'text', text: 'done' }]),
+    ]);
+    const messages = structuredClone(observed);
+    messages[0].toolsAdded.push({ name: 'bash', description: 'Shell', parameters: schema });
+    await h.emit('context_with_system', { messages }, h.ctx);
+    await h.emit('tool_result', { toolName: 'edit', input: { path: 'x.ts' }, isError: false }, h.ctx);
+    let confirmations = 0;
+    h.ctx.hasUI = true;
+    h.ctx.ui.confirm = async () => { confirmations++; return allowed; };
+    await h.ask('overwrite x.ts');
+    assert.equal(confirmations, 1);
+    const result = h.requests[1].context.messages.at(-1);
+    assert.equal(result.isError, !allowed);
+  }
+});
+
+test('btw: empty declarations hide every tool', async () => {
+  const h = harness([assistant([{ type: 'text', text: 'ok' }])]);
+  await h.emit('context_with_system', { messages: observed }, h.ctx);
+  await h.emit('before_provider_request', { payload: { tools: [] } }, h.ctx);
+  await h.ask('why?');
+  assert.deepEqual(getCurrentTools(h.requests[0].context.messages), []);
+  assert.equal(declaredNames({ unknown: [] }), undefined);
+});
+
 test('btw: helpers parse flags, strip the bridge, close open calls and refuse side effects', () => {
   assert.deepEqual(parseArgs('  -r  why? '), { question: 'why?', readonly: true });
   assert.deepEqual(parseArgs('-rf is a flag'), { question: '-rf is a flag', readonly: false });
@@ -150,7 +195,7 @@ test('btw: helpers parse flags, strip the bridge, close open calls and refuse si
   assert.deepEqual([(open[1] as Any).role, (open[1] as Any).toolCallId], ['toolResult', 'a']);
   assert.match(refusal('tool_search', false)!, /main session/);
   assert.match(refusal('bash', true)!, /read-only/);
-  assert.equal(refusal('codemode', true), undefined);
+  assert.match(refusal('codemode', true)!, /read-only/);
   assert.equal(refusal('mcp__docs__search', true, true), undefined);
   assert.equal(refusal('bash', false), undefined);
   assert.equal(usageLine([assistant([], 'aborted')], 'observed'), 'stopped');
@@ -231,10 +276,10 @@ test('btw: payload declarations decide hidden tools, and codemode runs directly 
       { type: 'function_call', name: 'bash', arguments: '{}' },
     ],
   };
-  assert.deepEqual([...declaredNames(responses)], ['codemode']);
-  assert.deepEqual([...declaredNames({ tools: [{ name: 'read', input_schema: {} }] })], ['read']);
+  assert.deepEqual([...declaredNames(responses)!], ['codemode']);
+  assert.deepEqual([...declaredNames({ tools: [{ name: 'read', input_schema: {} }] })!], ['read']);
   assert.deepEqual(
-    [...declaredNames({ tools: [{ type: 'function', function: { name: 'ls', parameters: {} } }] })],
+    [...declaredNames({ tools: [{ type: 'function', function: { name: 'ls', parameters: {} } }] })!],
     ['ls'],
   );
 
@@ -252,13 +297,13 @@ test('btw: payload declarations decide hidden tools, and codemode runs directly 
   await h.emit('before_provider_request', { payload: responses }, h.ctx);
   await h.emit('before_provider_request', { payload: { tools: [] } }, h.ctx);
 
-  await h.ask('-r touch x through codemode');
+  await h.ask('touch x through codemode');
   assert.deepEqual(
     getCurrentTools(h.requests[0].context.messages).map((tool: Any) => tool.name),
     ['codemode'],
   );
   assert.equal(h.codemodeIds.length, 1);
   assert.ok(h.codemodeIds[0].startsWith(`${SCOPE}/`));
-  assert.match(h.requests[1].context.messages.at(-1).content[0].text, /nested blocked: bash is blocked/);
+  assert.match(h.requests[1].context.messages.at(-1).content[0].text, /nested ran/);
   assert.deepEqual(h.executed, [], 'codemode does not go through the nested-call API');
 });

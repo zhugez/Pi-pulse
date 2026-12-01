@@ -85,8 +85,8 @@ Ask about the session while the main agent keeps working. The question and the a
 
 - **Prompt cache**: the side request repeats the main session's last request (system prompt, tools, history) and adds the question after it, so the provider can serve that prefix from the main session's cache. Reuse is best effort: the provider may have evicted the entry. The panel shows the cache read of the first request.
 - **Tools**: the side model gets the tools of the main request, `codemode` included. Calls run in the main session through Pi's hooks. `tool_search` is refused because it changes the main session's tools.
-- **Read-only** (`-r`): only `read`, `grep`, `find`, `ls`, `codemode` and tools marked read-only run. Each call a `codemode` script makes is checked.
-- **Overlap**: writing a file the main agent changed asks first.
+- **Read-only** (`-r`): only `read`, `grep`, `find`, `ls` and tools marked read-only run. Script tools are blocked at call time. Their declarations remain in the request.
+- **Overlap**: writing a file the main agent changed asks first. Calls without known write targets ask whenever a main operation may have changed files. Main operations without known targets make subsequent side writes ask too.
 - **Thread**: `/btw` follow-ups continue the thread until `/btw:clear` or a new session. `/btw:inject` sends the questions and answers to the main agent. `/btw` alone shows or hides the panel.
 - **Limits**: the thread lives in memory. Tools need one main reply in the session first. A question stops after 24 tool rounds. Side usage is not added to the session's cost totals.
 
