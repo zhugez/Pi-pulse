@@ -2,12 +2,33 @@
 
 ## Unreleased
 
-- Invar: in RPC mode, offer setup without blocking startup. Pi reads RPC input only after `session_start` handlers finish, so the awaited dialog left RPC clients without responses.
+## [2.0.0] - 2026-12-01
+
+### Breaking changes
+
 - Remove the WorkBuddy and Alpakyros Pool providers, their `/workbuddy` command and the Alpakyros usage entry.
 - Use Bun instead of pnpm for installs, scripts and CI (`bun install`, `bun run check`). Tests and Pi still run on Node.
-- Add subdirectory context: reading a file below the working directory appends the `AGENTS.md` or `CLAUDE.md` files of the directories in between, once per context. `PI_SUBDIR_CONTEXT=0` turns it off.
-- Add a desktop notification when a TUI run settles. `PI_NOTIFY=0` turns it off.
-- Add `/btw` side questions. A side question extends the main session's last request, so it reads that request's prompt cache, and it can use the main session's tools, `codemode` included. `-r` makes a question read-only; `/btw:inject` sends the thread to the main agent.
+
+### Added
+
+- Add `/btw` side questions with access to the main request’s tools, including `codemode`. Prompt cache reuse is best effort.
+- Use `/btw -r` for read-only questions and `/btw:inject` to send the thread to the main agent.
+- Add subdirectory context: reading a file below the working directory appends intermediate `AGENTS.md` or `CLAUDE.md` files once per context. `PI_SUBDIR_CONTEXT=0` disables it.
+- Add a desktop notification when a TUI run settles. `PI_NOTIFY=0` disables it.
+
+### Fixed
+
+- Prevent the Invar setup offer from blocking RPC startup.
+
+### Changed
+
+- Invar, goal and advisor status badges now use the same layout.
+
+### Known limitations
+
+- `/btw` threads remain in memory. Side usage does not contribute to the main session’s cost totals.
+- `/btw` overlap checks cover `write` and `edit`, including symlink aliases. Bash and direct script writes are outside these checks.
+- Alternate path spellings such as `@src/a.ts` and `~/…` can bypass the overlap confirmation. This release does not fix that limitation.
 
 ## [1.3.0] - 2026-12-01
 
