@@ -13,6 +13,7 @@ import {
 } from "../tools/model-access.ts";
 import { ScoutStatusManager } from "../tools/scout-status.ts";
 import { sessionStateFor } from "../tools/session.ts";
+import { DOCK_ICON, dockBadge } from "../../../shared/dock-badge.ts";
 import { uiAction } from "../ui-guard.ts";
 import type {
   CommandDependencies,
@@ -144,14 +145,15 @@ class CommandRuntime implements CommandRuntimeContract {
   }
 
   updateAdvisorUsageStatus(ctx: ExtensionContext) {
-    uiAction(ctx, (ui) =>
+    uiAction(ctx, (ui) => {
+      const text = getAdvisorSettings().showUsageFooter
+        ? this.advisorSessionState.usageStatus()
+        : undefined;
       ui.setStatus(
         "advisor-usage",
-        getAdvisorSettings().showUsageFooter
-          ? this.advisorSessionState.usageStatus()
-          : undefined
-      )
-    );
+        text ? `${dockBadge(ui.theme, DOCK_ICON.advisor, "advisor")} ${text}` : undefined
+      );
+    });
   }
 }
 

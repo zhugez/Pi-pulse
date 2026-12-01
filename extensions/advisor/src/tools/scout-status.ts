@@ -8,10 +8,14 @@ import type { Box } from "@earendil-works/pi-tui";
 
 import { executorRef, getAdvisorSettings } from "../config/state.ts";
 import type { ScoutLifecycleEvent } from "../scout.ts";
+import { DOCK_ICON, dockBadge } from "../../../shared/dock-badge.ts";
 import { uiAction, uiAvailable } from "../ui-guard.ts";
 import { formatAdvisorUsage, snapshotAdvisorUsage } from "../usage.ts";
 import { renderThinkingMarkdown, SPINNER_FRAMES } from "./render-common.ts";
 import type { ScoutToolDetails } from "./types.ts";
+
+const scoutDockStatus = (theme: Theme) =>
+  `${dockBadge(theme, DOCK_ICON.advisor, "scout", "busy")} curating…`;
 
 export const scoutDetailsFromEvent = (
   event: ScoutLifecycleEvent,
@@ -108,7 +112,7 @@ export class ScoutStatusManager {
       this.#active.add(token);
 
       if (this.showStatus) {
-        uiAction(ctx, (ui) => ui.setStatus("advisor-scout", "Scout curating…"));
+        uiAction(ctx, (ui) => ui.setStatus("advisor-scout", scoutDockStatus(ui.theme)));
       }
 
       return;
@@ -129,7 +133,7 @@ export class ScoutStatusManager {
     uiAction(ctx, (ui) =>
       ui.setStatus(
         "advisor-scout",
-        this.#active.size > 0 ? "Scout curating…" : undefined
+        this.#active.size > 0 ? scoutDockStatus(ui.theme) : undefined
       )
     );
   }

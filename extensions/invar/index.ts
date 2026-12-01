@@ -8,6 +8,8 @@ import { dirname, isAbsolute, join } from 'node:path';
 
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 
+import { DOCK_ICON, dockBadge, type DockState } from '../shared/dock-badge.ts';
+
 const CONFIG_LIMIT = 256 * 1024;
 const SNAPSHOT_LIMIT = 20 * 1024 * 1024;
 const REVIEW_LIMIT = 50 * 1024;
@@ -112,7 +114,23 @@ export default function invar(pi: ExtensionAPI) {
   let repairRequested = false;
 
   function status(ctx: ExtensionContext, text?: string): void {
-    if (ctx.hasUI) ctx.ui.setStatus('invar', text ? `invar: ${text}` : undefined);
+    if (!ctx.hasUI) return;
+    if (!text) {
+      ctx.ui.setStatus('invar', undefined);
+      return;
+    }
+    const [state, color]: [DockState, 'dim' | 'error' | 'success' | 'warning'] =
+      text === 'off'
+        ? ['off', 'dim']
+        : text === 'error'
+          ? ['error', 'error']
+          : text === 'pass' || text === 'armed'
+            ? ['on', 'success']
+            : ['busy', 'warning'];
+    ctx.ui.setStatus(
+      'invar',
+      `${dockBadge(ctx.ui.theme, DOCK_ICON.invar, 'invar', state)} ${ctx.ui.theme.fg(color, text)}`,
+    );
   }
 
   async function invoke(root: string, binary: string, expectedBinary: string, args: string[], ctx: ExtensionContext) {

@@ -15,15 +15,17 @@ import type { HerdrAdvisorBlock } from "../herdr-block.ts";
 import { herdrAdvisorBlock, notifyHerdrAdvisorFailure } from "../herdr.ts";
 import type { AdvisorSessionState } from "../session-state.ts";
 import type { AdvisorGateResult, GateFailureCategory } from "./types.ts";
+import { DOCK_ICON, dockBadge } from "../../../shared/dock-badge.ts";
 
 export const updateAdvisorUsageStatus = (
   ctx: ExtensionContext,
   session: AdvisorSessionState
 ) => {
   if (ctx.hasUI) {
+    const text = getAdvisorSettings().showUsageFooter ? session.usageStatus() : undefined;
     ctx.ui.setStatus(
       "advisor-usage",
-      getAdvisorSettings().showUsageFooter ? session.usageStatus() : undefined
+      text ? `${dockBadge(ctx.ui.theme, DOCK_ICON.advisor, "advisor")} ${text}` : undefined
     );
   }
 };

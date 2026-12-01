@@ -50,8 +50,10 @@ test('Traceveil command and skill load through Pi without an installed Traceveil
 test('Invar loads through Pi without local SDK dependencies or an installed Invar binary', () => {
   const agentDir = mkdtempSync(join(tmpdir(), 'pi-pulse-invar-load-'));
   try {
-    const extension = join(agentDir, 'invar.ts');
+    const extension = join(agentDir, 'extensions', 'invar', 'index.ts');
+    mkdirSync(join(agentDir, 'extensions', 'invar'), { recursive: true });
     cpSync(new URL('../extensions/invar/index.ts', import.meta.url), extension);
+    cpSync(new URL('../extensions/shared', import.meta.url), join(agentDir, 'extensions', 'shared'), { recursive: true });
     const result = spawnSync(process.env.PI_BIN ?? 'pi', [
       '--offline', '--mode', 'rpc', '--no-session', '-ne', '-e', extension,
     ], {
@@ -78,8 +80,10 @@ test('Invar setup offer does not block RPC startup', () => {
     const binary = join(agentDir, 'invar-bin');
     writeFileSync(binary, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
     writeFileSync(join(agentDir, 'settings.json'), JSON.stringify({ defaultProjectTrust: 'always' }));
-    const extension = join(agentDir, 'invar.ts');
+    const extension = join(agentDir, 'extensions', 'invar', 'index.ts');
+    mkdirSync(join(agentDir, 'extensions', 'invar'), { recursive: true });
     cpSync(new URL('../extensions/invar/index.ts', import.meta.url), extension);
+    cpSync(new URL('../extensions/shared', import.meta.url), join(agentDir, 'extensions', 'shared'), { recursive: true });
     const result = spawnSync(process.env.PI_BIN ?? 'pi', ['--offline', '--mode', 'rpc', '--no-session', '-ne', '-e', extension, '--no-skills'], {
       cwd: project,
       env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_AGENT_DIR: agentDir, PI_OFFLINE: '1', INVAR_BIN: binary, PI_INVAR_AUTO_SETUP: '' },

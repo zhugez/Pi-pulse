@@ -2,6 +2,7 @@ import { GoalInterruption } from "./goal-interruption.ts";
 import { commandHint, type GoalCommandId, type GoalCommands } from "./goal-controls.ts";
 import * as path from "node:path";
 import { goalStorageContext, goalStorageRoot } from "./storage/goal-root.ts";
+import { DOCK_ICON, dockBadge } from "../shared/dock-badge.ts";
 import { type AgentToolResult, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { FOCUS_ENTRY, STATE_ENTRY, GOAL_EVENT_ENTRY, goalDetails } from "./goal-format.ts";
 import { loadGoalSettings, loadGoalSettingsFileConfig } from "./goal-settings.ts";
@@ -689,7 +690,10 @@ export function createGoalCore(
 				clearGoalWidget(ctx);
 				return;
 			}
-			ctx.ui.setStatus("goal", `goal: unfocused [${totalOpen} open] - ${commandHint("goal-focus", core.loadedCommands)}`);
+			ctx.ui.setStatus(
+				"goal",
+				`${dockBadge(ctx.ui.theme, DOCK_ICON.goal, "goal", "off")} ${ctx.ui.theme.fg("muted", `unfocused [${totalOpen} open] - ${commandHint("goal-focus", core.loadedCommands)}`)}`,
+			);
 			if (!widgetRegistered) {
 				ctx.ui.setWidget(
 					GOAL_WIDGET_KEY,

@@ -298,5 +298,5 @@ export const formatAdvisorUsageStatus = (totals: AdvisorUsageTotals) => {
     return undefined;
   }
 
-  return `Advisor: ${totals.calls} call${totals.calls === 1 ? "" : "s"} · ${formatAdvisorUsageTotals(totals)}`;
+  return `${totals.calls} call${totals.calls === 1 ? "" : "s"} · ${formatAdvisorUsageTotals(totals)}`;
 };

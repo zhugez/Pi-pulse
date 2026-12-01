@@ -50,6 +50,7 @@ test('invar: approval, verification, bounded repair, and pinned inputs', async (
     waitForIdle: async () => {},
     isProjectTrusted: () => options.trusted,
     ui: {
+      theme: { fg: (_color: string, text: string) => text },
       setStatus: () => {},
       notify: (message: string) => notices.push(message),
       input: async () => '["node", "report.mjs"]',
