@@ -201,185 +201,317 @@ export function validateConceptCatalog(catalog, reviewData, {
   minimumTotal,
   requireApprovedMinimum = true,
 } = {}) {
-  const errors = [];
-  const warnings = [];
-  const familyIds = new Set();
-  const conceptIds = new Set();
-  const normalizedForms = new Map();
-  const concepts = [];
+  const state = createCatalogValidationState();
+  validateCatalogShape(catalog, state.errors);
+  const { wellIds, populatedWells } = collectWells(catalog, state.errors);
+  state.wellIds = wellIds;
+  collectFamilies(catalog, state, wellIds, populatedWells);
+  validateUnpopulatedWells(catalog, populatedWells, state.errors);
+  validateConceptCounts(state.concepts, expectedTotal, minimumTotal, state.errors);
+  validateReviews(reviewData, state);
+  validateApprovalRequirements(catalog, reviewData, state, requireApprovedMinimum);
+  return buildCatalogValidationResult(state, reviewData);
+}
 
+function createCatalogValidationState() {
+  return {
+    errors: [],
+    warnings: [],
+    familyIds: new Set(),
+    conceptIds: new Set(),
+    normalizedForms: new Map(),
+    concepts: [],
+  };
+}
+
+function validateCatalogShape(catalog, errors) {
+  validateCatalogVersion(catalog, errors);
+  validateCatalogMetadata(catalog, errors);
+  validateCatalogFamilies(catalog, errors);
+}
+
+function validateCatalogVersion(catalog, errors) {
   if (!Number.isInteger(catalog?.schemaVersion) || catalog.schemaVersion < 7) {
     errors.push('catalog.schemaVersion must be 7 or newer');
   }
   if (typeof catalog?.catalogVersion !== 'string' || !catalog.catalogVersion.trim()) {
     errors.push('catalog.catalogVersion must be a non-empty string');
   }
+}
+
+function validateCatalogMetadata(catalog, errors) {
+  validateQualityPrinciple(catalog, errors);
+  validateQualityRejects(catalog, errors);
+  validateQualityAxes(catalog, errors);
+}
+
+function validateQualityPrinciple(catalog, errors) {
   if (typeof catalog?.qualityBar?.principle !== 'string' || catalog.qualityBar.principle.trim().length < 80) {
     errors.push('catalog.qualityBar.principle must define the universal creative bar');
   }
+}
+
+function validateQualityRejects(catalog, errors) {
   if (!Array.isArray(catalog?.qualityBar?.rejectIf) || catalog.qualityBar.rejectIf.length < 5) {
     errors.push('catalog.qualityBar.rejectIf must define at least five rejection gates');
   }
+}
+
+function validateQualityAxes(catalog, errors) {
   if (!Array.isArray(catalog?.qualityBar?.reviewAxes) || catalog.qualityBar.reviewAxes.length < 8) {
     errors.push('catalog.qualityBar.reviewAxes must define at least eight review axes');
   }
+}
+
+function validateCatalogFamilies(catalog, errors) {
   if (!Array.isArray(catalog?.families) || catalog.families.length < 3) {
     errors.push('catalog.families must contain at least three families');
   }
+}
 
+function collectWells(catalog, errors) {
   const wellIds = new Set();
+  validateWellCollection(catalog, errors);
+  for (const well of catalog?.wells || []) validateWell(well, wellIds, errors);
+  validateWellTiers(catalog, errors);
+  return { wellIds, populatedWells: new Set() };
+}
+
+function validateWellCollection(catalog, errors) {
   if (!Array.isArray(catalog?.wells) || catalog.wells.length < 5) {
     errors.push('catalog.wells must define at least five inspiration wells');
   }
-  for (const well of catalog?.wells || []) {
-    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(well.id || '')) {
-      errors.push(`invalid well id: ${String(well.id)}`);
-    } else if (wellIds.has(well.id)) {
-      errors.push(`duplicate well id: ${well.id}`);
-    }
-    wellIds.add(well.id);
-    if (typeof well.label !== 'string' || !well.label.trim()) {
-      errors.push(`well ${well.id || '(unknown)'} needs a label`);
-    }
-    if (typeof well.description !== 'string' || well.description.trim().length < 40) {
-      errors.push(`well ${well.id || '(unknown)'} needs a description of at least 40 characters`);
-    }
-    if (!WELL_TIERS.includes(well.tier)) {
-      errors.push(`well ${well.id || '(unknown)'} needs a tier of ${WELL_TIERS.join(', ')}, got: ${String(well.tier)}`);
-    }
-  }
-  const tiersPresent = new Set((catalog?.wells || []).map(well => well.tier).filter(tier => WELL_TIERS.includes(tier)));
+}
+
+function validateWellTiers(catalog, errors) {
+  const tiersPresent = new Set((catalog?.wells || [])
+    .map(well => well.tier)
+    .filter(tier => WELL_TIERS.includes(tier)));
   for (const tier of WELL_TIERS) {
     if ((catalog?.wells || []).length > 0 && !tiersPresent.has(tier)) {
       errors.push(`no well declares the ${tier} tier`);
     }
   }
-  const populatedWells = new Set();
+}
 
-  for (const family of catalog?.families || []) {
-    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(family.id || '')) {
-      errors.push(`invalid family id: ${String(family.id)}`);
-    } else if (familyIds.has(family.id)) {
-      errors.push(`duplicate family id: ${family.id}`);
-    }
-    familyIds.add(family.id);
-    if (typeof family.label !== 'string' || !family.label.trim()) {
-      errors.push(`family ${family.id || '(unknown)'} needs a label`);
-    }
-    if (!wellIds.has(family.well)) {
-      errors.push(`family ${family.id || '(unknown)'} must belong to a declared well, got: ${String(family.well)}`);
-    } else {
-      populatedWells.add(family.well);
-    }
-    if (!Array.isArray(family.concepts) || family.concepts.length === 0) {
-      errors.push(`family ${family.id || '(unknown)'} has no concepts`);
-      continue;
-    }
+function validateWell(well, wellIds, errors) {
+  validateWellIdentity(well, wellIds, errors);
+  validateWellMetadata(well, errors);
+}
 
-    for (const concept of family.concepts) {
-      concepts.push(concept);
-      if (conceptIds.has(concept.id)) {
-        errors.push(`duplicate concept id: ${concept.id}`);
-      }
-      errors.push(...validateConceptEntry(concept, { existingForms: normalizedForms }));
-      conceptIds.add(concept.id);
-      const normalized = normalizeConceptForm(concept.form);
-      if (normalized) normalizedForms.set(normalized, concept.id);
-      if (typeof concept.webLeverage === 'string' && !WEB_LEVERAGE_RE.test(concept.webLeverage)) {
-        warnings.push(`concept ${concept.id} web leverage should be checked for a specific browser-native capability`);
-      }
-    }
+function validateWellIdentity(well, wellIds, errors) {
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(well.id || '')) {
+    errors.push(`invalid well id: ${String(well.id)}`);
+  } else if (wellIds.has(well.id)) {
+    errors.push(`duplicate well id: ${well.id}`);
   }
+  wellIds.add(well.id);
+}
 
+function validateWellMetadata(well, errors) {
+  if (typeof well.label !== 'string' || !well.label.trim()) {
+    errors.push(`well ${well.id || '(unknown)'} needs a label`);
+  }
+  if (typeof well.description !== 'string' || well.description.trim().length < 40) {
+    errors.push(`well ${well.id || '(unknown)'} needs a description of at least 40 characters`);
+  }
+  if (!WELL_TIERS.includes(well.tier)) {
+    errors.push(`well ${well.id || '(unknown)'} needs a tier of ${WELL_TIERS.join(', ')}, got: ${String(well.tier)}`);
+  }
+}
+
+function collectFamilies(catalog, state, wellIds, populatedWells) {
+  for (const family of catalog?.families || []) {
+    validateFamily(family, state, wellIds, populatedWells);
+  }
+}
+
+function validateFamily(family, state, wellIds, populatedWells) {
+  validateFamilyIdentity(family, state);
+  validateFamilyOwnership(family, state, wellIds, populatedWells);
+  if (!hasFamilyConcepts(family)) {
+    state.errors.push(`family ${family.id || '(unknown)'} has no concepts`);
+    return;
+  }
+  for (const concept of family.concepts) validateConcept(concept, state);
+}
+
+function validateFamilyIdentity(family, state) {
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(family.id || '')) {
+    state.errors.push(`invalid family id: ${String(family.id)}`);
+  } else if (state.familyIds.has(family.id)) {
+    state.errors.push(`duplicate family id: ${family.id}`);
+  }
+  state.familyIds.add(family.id);
+  if (typeof family.label !== 'string' || !family.label.trim()) {
+    state.errors.push(`family ${family.id || '(unknown)'} needs a label`);
+  }
+}
+
+function validateFamilyOwnership(family, state, wellIds, populatedWells) {
+  if (!wellIds.has(family.well)) {
+    state.errors.push(`family ${family.id || '(unknown)'} must belong to a declared well, got: ${String(family.well)}`);
+  } else {
+    populatedWells.add(family.well);
+  }
+}
+
+function hasFamilyConcepts(family) {
+  return Array.isArray(family.concepts) && family.concepts.length > 0;
+}
+
+function validateConcept(concept, state) {
+  state.concepts.push(concept);
+  if (state.conceptIds.has(concept.id)) {
+    state.errors.push(`duplicate concept id: ${concept.id}`);
+  }
+  state.errors.push(...validateConceptEntry(concept, { existingForms: state.normalizedForms }));
+  state.conceptIds.add(concept.id);
+  const normalized = normalizeConceptForm(concept.form);
+  if (normalized) state.normalizedForms.set(normalized, concept.id);
+  if (typeof concept.webLeverage === 'string' && !WEB_LEVERAGE_RE.test(concept.webLeverage)) {
+    state.warnings.push(`concept ${concept.id} web leverage should be checked for a specific browser-native capability`);
+  }
+}
+
+function validateUnpopulatedWells(catalog, populatedWells, errors) {
   for (const well of catalog?.wells || []) {
     if (well.id && !populatedWells.has(well.id)) {
       errors.push(`well ${well.id} has no families`);
     }
   }
+}
 
+function validateConceptCounts(concepts, expectedTotal, minimumTotal, errors) {
   if (expectedTotal !== undefined && concepts.length !== expectedTotal) {
     errors.push(`expected ${expectedTotal} concepts, found ${concepts.length}`);
   }
   if (minimumTotal !== undefined && concepts.length < minimumTotal) {
     errors.push(`expected at least ${minimumTotal} concepts, found ${concepts.length}`);
   }
+}
 
+function validateReviews(reviewData, state) {
   if (!Number.isInteger(reviewData?.schemaVersion) || reviewData.schemaVersion < 2) {
-    errors.push('reviews.schemaVersion must be 2 or newer');
+    state.errors.push('reviews.schemaVersion must be 2 or newer');
   }
-  const conceptsById = new Map(concepts.map(concept => [concept.id, concept]));
+  const conceptsById = new Map(state.concepts.map(concept => [concept.id, concept]));
   for (const [id, review] of Object.entries(reviewData?.reviews || {})) {
-    if (!conceptIds.has(id)) errors.push(`review references missing concept: ${id}`);
-    if (!CONCEPT_STATUSES.has(review?.status)) errors.push(`invalid review status for ${id}: ${String(review?.status)}`);
-    if (typeof review?.reviewedBy !== 'string' || !review.reviewedBy.trim()) {
-      errors.push(`review ${id} needs reviewedBy`);
-    }
-    if (typeof review?.reviewedAt !== 'string' || Number.isNaN(Date.parse(review.reviewedAt))) {
-      errors.push(`review ${id} needs an ISO reviewedAt timestamp`);
-    }
-    if (typeof review?.formHash !== 'string' || !review.formHash.trim()) {
-      errors.push(`review ${id} needs a formHash of the reviewed content`);
-    } else if (conceptsById.has(id) && review.formHash !== conceptContentHash(conceptsById.get(id))) {
-      errors.push(`review ${id} is stale: concept content changed since it was reviewed; reset or re-review it`);
-    }
-    if (review?.note !== undefined && (typeof review.note !== 'string' || !review.note.trim() || review.note.length > 500)) {
-      errors.push(`review ${id} note must be a non-empty string of 500 characters or fewer`);
-    }
-    // Rating grades how strong an approved concept is (3 exceptional, 2 solid,
-    // 1 marginal keep). Optional, approved-only, and read as a calibration
-    // signal for future authoring rounds.
-    if (review?.rating !== undefined) {
-      if (![1, 2, 3].includes(review.rating)) {
-        errors.push(`review ${id} rating must be 1, 2, or 3`);
-      } else if (review.status !== 'approved') {
-        errors.push(`review ${id} rating only applies to approved concepts`);
-      }
-    }
-    // Breadth: a world too narrow to serve an arbitrary build keeps its approval
-    // and leaves the challenger pool. Selection has honoured this for a while but
-    // nothing validated it, so a typo would silently read as "general".
-    if (review?.breadth !== undefined && !CONCEPT_BREADTHS.has(review.breadth)) {
-      errors.push(`review ${id} breadth must be one of ${[...CONCEPT_BREADTHS].join(', ')}`);
-    }
-    // Mode eligibility: which registers of work this world can carry. Absent
-    // means all of them, which is why it needs no backfill. Listing every mode
-    // is the same as omitting it, and an empty list would deal nothing, so both
-    // are rejected in favour of leaving the field out.
-    if (review?.allowedModes !== undefined) {
-      if (!Array.isArray(review.allowedModes) || review.allowedModes.length === 0) {
-        errors.push(`review ${id} allowedModes must be a non-empty array, or omitted to allow every mode`);
-      } else if (review.allowedModes.some(mode => !SEED_MODES.has(mode))) {
-        errors.push(`review ${id} allowedModes may only contain ${[...SEED_MODES].join(', ')}`);
-      } else if (new Set(review.allowedModes).size !== review.allowedModes.length) {
-        errors.push(`review ${id} allowedModes must not repeat a mode`);
-      } else if (review.allowedModes.length === SEED_MODES.size) {
-        errors.push(`review ${id} allowedModes lists every mode; omit the field instead`);
-      }
-    }
+    validateReview(id, review, state, conceptsById);
   }
+}
 
+function validateReview(id, review, state, conceptsById) {
+  validateReviewIdentity(id, review, state, conceptsById);
+  validateReviewRatingAndNote(id, review, state);
+  validateReviewScope(id, review, state);
+}
+
+function validateReviewIdentity(id, review, state, conceptsById) {
+  validateReviewReference(id, review, state);
+  validateReviewMetadata(id, review, state);
+  validateReviewHash(id, review, state, conceptsById);
+}
+
+function validateReviewReference(id, review, state) {
+  if (!state.conceptIds.has(id)) state.errors.push(`review references missing concept: ${id}`);
+  if (!CONCEPT_STATUSES.has(review?.status)) state.errors.push(`invalid review status for ${id}: ${String(review?.status)}`);
+}
+
+function validateReviewMetadata(id, review, state) {
+  if (typeof review?.reviewedBy !== 'string' || !review.reviewedBy.trim()) {
+    state.errors.push(`review ${id} needs reviewedBy`);
+  }
+  if (typeof review?.reviewedAt !== 'string' || Number.isNaN(Date.parse(review.reviewedAt))) {
+    state.errors.push(`review ${id} needs an ISO reviewedAt timestamp`);
+  }
+}
+
+function validateReviewHash(id, review, state, conceptsById) {
+  if (typeof review?.formHash !== 'string' || !review.formHash.trim()) {
+    state.errors.push(`review ${id} needs a formHash of the reviewed content`);
+  } else if (conceptsById.has(id) && review.formHash !== conceptContentHash(conceptsById.get(id))) {
+    state.errors.push(`review ${id} is stale: concept content changed since it was reviewed; reset or re-review it`);
+  }
+}
+
+function validateReviewRatingAndNote(id, review, state) {
+  validateReviewNote(id, review, state);
+  validateReviewRating(id, review, state);
+}
+
+function validateReviewNote(id, review, state) {
+  if (review?.note !== undefined && (typeof review.note !== 'string' || !review.note.trim() || review.note.length > 500)) {
+    state.errors.push(`review ${id} note must be a non-empty string of 500 characters or fewer`);
+  }
+}
+
+function validateReviewRating(id, review, state) {
+  if (review?.rating === undefined) return;
+  if (![1, 2, 3].includes(review.rating)) {
+    state.errors.push(`review ${id} rating must be 1, 2, or 3`);
+  } else if (review.status !== 'approved') {
+    state.errors.push(`review ${id} rating only applies to approved concepts`);
+  }
+}
+
+function validateReviewScope(id, review, state) {
+  if (review?.breadth !== undefined && !CONCEPT_BREADTHS.has(review.breadth)) {
+    state.errors.push(`review ${id} breadth must be one of ${[...CONCEPT_BREADTHS].join(', ')}`);
+  }
+  validateReviewModes(id, review, state);
+}
+
+function validateReviewModes(id, review, state) {
+  if (review?.allowedModes === undefined) return;
+  if (!Array.isArray(review.allowedModes) || review.allowedModes.length === 0) {
+    state.errors.push(`review ${id} allowedModes must be a non-empty array, or omitted to allow every mode`);
+  } else if (review.allowedModes.some(mode => !SEED_MODES.has(mode))) {
+    state.errors.push(`review ${id} allowedModes may only contain ${[...SEED_MODES].join(', ')}`);
+  } else if (new Set(review.allowedModes).size !== review.allowedModes.length) {
+    state.errors.push(`review ${id} allowedModes must not repeat a mode`);
+  } else if (review.allowedModes.length === SEED_MODES.size) {
+    state.errors.push(`review ${id} allowedModes lists every mode; omit the field instead`);
+  }
+}
+
+function validateApprovalRequirements(catalog, reviewData, state, requireApprovedMinimum) {
+  const approved = findApprovedConcepts(state.concepts, reviewData);
+  const approvedTiers = findApprovedTiers(catalog, reviewData);
+  validateApprovalMinimums(approved, approvedTiers, state.errors, requireApprovedMinimum);
+}
+
+function findApprovedConcepts(concepts, reviewData) {
+  return concepts.filter(concept => reviewData?.reviews?.[concept.id]?.status === 'approved');
+}
+
+function findApprovedTiers(catalog, reviewData) {
   const wellTierById = new Map((catalog?.wells || []).map(well => [well.id, well.tier]));
-  const approved = concepts.filter(concept => reviewData?.reviews?.[concept.id]?.status === 'approved');
-  const approvedTiers = new Set(
+  return new Set(
     (catalog?.families || [])
       .filter(family => family.concepts?.some(concept => reviewData?.reviews?.[concept.id]?.status === 'approved'))
       .map(family => wellTierById.get(family.well))
       .filter(tier => WELL_TIERS.includes(tier))
   );
+}
+
+function validateApprovalMinimums(approved, approvedTiers, errors, requireApprovedMinimum) {
   if (requireApprovedMinimum && approved.length < 3) errors.push('at least three concepts must be approved');
   if (requireApprovedMinimum && approvedTiers.size < WELL_TIERS.length) {
     errors.push('approved concepts must cover every challenger tier');
   }
+}
 
+function buildCatalogValidationResult(state, reviewData) {
   return {
-    errors,
-    warnings,
+    errors: state.errors,
+    warnings: state.warnings,
     stats: {
-      wells: wellIds.size,
-      families: familyIds.size,
-      concepts: concepts.length,
-      approved: approved.length,
-      pending: concepts.length - Object.keys(reviewData?.reviews || {}).length,
+      wells: state.wellIds.size,
+      families: state.familyIds.size,
+      concepts: state.concepts.length,
+      approved: state.concepts.filter(concept => reviewData?.reviews?.[concept.id]?.status === 'approved').length,
+      pending: state.concepts.length - Object.keys(reviewData?.reviews || {}).length,
       rejected: Object.values(reviewData?.reviews || {}).filter(review => review?.status === 'rejected').length,
     },
   };

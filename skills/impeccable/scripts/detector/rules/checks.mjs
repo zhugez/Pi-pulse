@@ -3089,17 +3089,34 @@ function isNonRenderedText(el, tag, style) {
 // Both adapters resolve font-size, line-height and letter-spacing to pixels
 // before calling this so the pure function only deals with numbers.
 function checkQuality(opts) {
-  const { el, tag, style, hasDirectText, textLen, fontSize, lineHeightPx, letterSpacingPx, rect, lineMax = 80, viewportWidth = 0, win = null } = opts;
-  const findings = [];
-  // Skip browser extension injected elements. Read the id via getAttribute
-  // whenever `el.id` is not a string: on a <form> (and other
-  // [LegacyOverrideBuiltIns] hosts) a named control like <input name="id">
-  // shadows the builtin `id` getter and returns the control element, whose
-  // `.startsWith` is undefined and throws (issue #407 — every Shopify product
-  // form ships an <input name="id">).
-  const elId = typeof el.id === 'string' ? el.id : (el.getAttribute?.('id') || '');
-  if (elId.startsWith('claude-') || elId.startsWith('cic-')) return findings;
+  const ctx = createQualityContext(opts);
+  if (isQualityInjectedElement(ctx.el)) return ctx.findings;
+  checkQualityLineLength(ctx);
+  checkQualityCrampedPadding(ctx);
+  checkQualityFlushBoundary(ctx);
+  checkQualityBodyTextViewportEdge(ctx);
+  checkQualityTightLeading(ctx);
+  checkQualityJustifiedText(ctx);
+  checkQualityTinyText(ctx);
+  checkQualityUndersizedUiText(ctx);
+  checkQualityAllCapsBody(ctx);
+  checkQualityWideTracking(ctx);
+  checkQualityCrushedTracking(ctx);
+  return ctx.findings;
+}
 
+function createQualityContext(opts) {
+  const { el, tag, style, hasDirectText, textLen, fontSize, lineHeightPx, letterSpacingPx, rect, lineMax = 80, viewportWidth = 0, win = null } = opts;
+  return { el, tag, style, hasDirectText, textLen, fontSize, lineHeightPx, letterSpacingPx, rect, lineMax, viewportWidth, win, findings: [] };
+}
+
+function isQualityInjectedElement(el) {
+  const elId = typeof el.id === 'string' ? el.id : (el.getAttribute?.('id') || '');
+  return elId.startsWith('claude-') || elId.startsWith('cic-');
+}
+
+function checkQualityLineLength(ctx) {
+  const { tag, hasDirectText, textLen, fontSize, rect, lineMax, findings } = ctx;
   // --- Line length too long --- (browser-only: needs rect.width)
   if (rect && hasDirectText && QUALITY_TEXT_TAGS.has(tag) && rect.width > 0 && textLen > lineMax) {
     const charsPerLine = rect.width / (fontSize * 0.5);
@@ -3108,239 +3125,323 @@ function checkQuality(opts) {
     }
   }
 
-  // --- Cramped padding --- (browser-only: needs rect to skip small badges/labels)
-  // Vertical and horizontal thresholds are independent because line-height
-  // already provides built-in vertical breathing room (the line box is taller
-  // than the cap height), but horizontal has no equivalent. Both scale with
-  // font-size — bigger text demands proportionally more padding.
-  //   vertical:   max(4px, fontSize × 0.3)
-  //   horizontal: max(8px, fontSize × 0.5)
+
+}
+
+function checkQualityCrampedPadding(ctx) {
+  const { style, el, win, fontSize, findings } = ctx;
+  if (!isCrampedPaddingCandidate(ctx)) return;
+  const borders = getCrampedBorders(style);
+  const hasBg = hasVisibleBackgroundBoundary(style, el, win);
+  if (borders.count < 2 && !hasBg) return;
+  const pads = getCrampedPaddingMinimums(style, borders, hasBg);
+  addCrampedPaddingFinding(pads, fontSize, findings);
+}
+
+function isCrampedPaddingCandidate(ctx) {
+  const { tag, el, rect, hasDirectText, textLen } = ctx;
   const isInlineCode = tag === 'code' && !(el.closest && el.closest('pre'));
-  if (!isInlineCode && rect && hasDirectText && textLen > 20 && rect.width > 100 && rect.height > 30) {
-    const borders = {
-      top: parseFloat(style.borderTopWidth) || 0,
-      right: parseFloat(style.borderRightWidth) || 0,
-      bottom: parseFloat(style.borderBottomWidth) || 0,
-      left: parseFloat(style.borderLeftWidth) || 0,
-    };
-    const borderCount = Object.values(borders).filter(w => w > 0).length;
-    const hasBg = hasVisibleBackgroundBoundary(style, el, win);
-    if (borderCount >= 2 || hasBg) {
-      const vPads = [], hPads = [];
-      if (hasBg || borders.top > 0) vPads.push(parseFloat(style.paddingTop) || 0);
-      if (hasBg || borders.bottom > 0) vPads.push(parseFloat(style.paddingBottom) || 0);
-      if (hasBg || borders.left > 0) hPads.push(parseFloat(style.paddingLeft) || 0);
-      if (hasBg || borders.right > 0) hPads.push(parseFloat(style.paddingRight) || 0);
+  return !isInlineCode && rect && hasDirectText && textLen > 20 && rect.width > 100 && rect.height > 30;
+}
 
-      const vMin = vPads.length ? Math.min(...vPads) : Infinity;
-      const hMin = hPads.length ? Math.min(...hPads) : Infinity;
-      const vThresh = Math.max(4, fontSize * 0.3);
-      const hThresh = Math.max(8, fontSize * 0.5);
+function getCrampedBorders(style) {
+  const sides = ['Top', 'Right', 'Bottom', 'Left'];
+  const borders = Object.fromEntries(sides.map(side => [side.toLowerCase(), parseFloat(style[`border${side}Width`]) || 0]));
+  return { ...borders, count: Object.values(borders).filter(width => width > 0).length };
+}
 
-      // Emit at most one finding per element — pick whichever axis is worse.
-      if (vMin < vThresh) {
-        findings.push({ id: 'cramped-padding', snippet: `${vMin}px vertical padding (need ≥${vThresh.toFixed(1)}px for ${fontSize}px text)` });
-      } else if (hMin < hThresh) {
-        findings.push({ id: 'cramped-padding', snippet: `${hMin}px horizontal padding (need ≥${hThresh.toFixed(1)}px for ${fontSize}px text)` });
-      }
+function getCrampedPaddingMinimums(style, borders, hasBg) {
+  return {
+    vertical: getCrampedVerticalPadding(style, borders, hasBg),
+    horizontal: getCrampedHorizontalPadding(style, borders, hasBg),
+  };
+}
+
+function getCrampedVerticalPadding(style, borders, hasBg) {
+  const pads = [];
+  if (hasBg || borders.top > 0) pads.push(parseFloat(style.paddingTop) || 0);
+  if (hasBg || borders.bottom > 0) pads.push(parseFloat(style.paddingBottom) || 0);
+  return pads.length ? Math.min(...pads) : Infinity;
+}
+
+function getCrampedHorizontalPadding(style, borders, hasBg) {
+  const pads = [];
+  if (hasBg || borders.left > 0) pads.push(parseFloat(style.paddingLeft) || 0);
+  if (hasBg || borders.right > 0) pads.push(parseFloat(style.paddingRight) || 0);
+  return pads.length ? Math.min(...pads) : Infinity;
+}
+
+function addCrampedPaddingFinding(pads, fontSize, findings) {
+  const verticalThreshold = Math.max(4, fontSize * 0.3);
+  const horizontalThreshold = Math.max(8, fontSize * 0.5);
+  if (pads.vertical < verticalThreshold) {
+    findings.push({ id: 'cramped-padding', snippet: `${pads.vertical}px vertical padding (need ≥${verticalThreshold.toFixed(1)}px for ${fontSize}px text)` });
+  } else if (pads.horizontal < horizontalThreshold) {
+    findings.push({ id: 'cramped-padding', snippet: `${pads.horizontal}px horizontal padding (need ≥${horizontalThreshold.toFixed(1)}px for ${fontSize}px text)` });
+  }
+}
+
+
+function checkQualityFlushBoundary(ctx) {
+  if (!isFlushBoundaryCandidate(ctx)) return;
+  const boundary = getFlushBoundary(ctx);
+  if (!boundary.anyVisible) return;
+  const flushSides = getFlushSidesForContext(ctx, boundary);
+  if (flushSides.length === 0 || !hasFlushTextChild(ctx.el)) return;
+  ctx.findings.push(buildFlushFinding(ctx, boundary, flushSides));
+}
+
+function getFlushSidesForContext(ctx, boundary) {
+  const padding = getFlushPadding(ctx.style, ctx.fontSize);
+  const childrenInsulate = getFlushChildrenInsulation(ctx);
+  const textFlush = ctx.rect ? textDescendantsFlushSides(ctx.el, ctx.rect) : null;
+  const fullBleedBgBand = isFullBleedBackgroundBand(ctx, boundary);
+  return getFlushSides(boundary, padding, childrenInsulate, textFlush, fullBleedBgBand);
+}
+
+function isFullBleedBackgroundBand(ctx, boundary) {
+  return ctx.rect && ctx.viewportWidth > 0
+    && ctx.rect.width >= ctx.viewportWidth * 0.94 && boundary.bgVisible && !boundary.outlineVisible;
+}
+
+function isFlushBoundaryCandidate(ctx) {
+  const skipTags = new Set(['HTML', 'BODY', 'MAIN', 'HEADER', 'FOOTER', 'NAV', 'ARTICLE', 'ASIDE', 'BUTTON', 'A', 'LABEL', 'SUMMARY', 'CODE', 'PRE', 'INPUT', 'TEXTAREA', 'SELECT', 'FORM', 'FIGURE', 'TABLE', 'TBODY', 'THEAD', 'TR', 'TD', 'TH']);
+  const upperTag = ctx.tag ? ctx.tag.toUpperCase() : '';
+  const isPositioned = ['fixed', 'absolute'].includes(ctx.style.position || '');
+  return !skipTags.has(upperTag) && !ctx.hasDirectText && !isPositioned
+    && ctx.el.children && ctx.el.children.length > 0;
+}
+
+function getFlushBoundary(ctx) {
+  const borderVisible = getFlushBorderVisibility(ctx.style);
+  const outline = getFlushOutline(ctx.style);
+  const bgVisible = hasVisibleBackgroundBoundary(ctx.style, ctx.el, ctx.win);
+  return {
+    borderVisible,
+    outlineVisible: outline.visible,
+    outlineColor: outline.color,
+    bgVisible,
+    anyVisible: Object.values(borderVisible).some(Boolean) || outline.visible || bgVisible,
+  };
+}
+
+function getFlushBorderVisibility(style) {
+  const widths = getFlushBorderWidths(style);
+  return {
+    top: widths.top > 0 && !cssColorIsTransparent(style.borderTopColor),
+    right: widths.right > 0 && !cssColorIsTransparent(style.borderRightColor),
+    bottom: widths.bottom > 0 && !cssColorIsTransparent(style.borderBottomColor),
+    left: widths.left > 0 && !cssColorIsTransparent(style.borderLeftColor),
+  };
+}
+
+function getFlushBorderWidths(style) {
+  return {
+    top: parseFloat(style.borderTopWidth) || 0,
+    right: parseFloat(style.borderRightWidth) || 0,
+    bottom: parseFloat(style.borderBottomWidth) || 0,
+    left: parseFloat(style.borderLeftWidth) || 0,
+  };
+}
+
+function getFlushOutline(style) {
+  const values = {
+    width: parseFloat(style.outlineWidth) || 0,
+    style: style.outlineStyle || '',
+    color: style.outlineColor || '',
+  };
+  if (!values.width && style.outline) applyFlushOutlineFallback(values, style.outline);
+  return {
+    ...values,
+    visible: values.width > 0 && !cssColorIsTransparent(values.color)
+      && values.style && values.style !== 'none',
+  };
+}
+
+function applyFlushOutlineFallback(values, outline) {
+  const widthMatch = outline.match(/(\d+(?:\.\d+)?)\s*px/);
+  if (widthMatch) values.width = parseFloat(widthMatch[1]) || 0;
+  if (!values.style) values.style = getFlushOutlineStyle(outline);
+  if (!values.color) values.color = getFlushOutlineColor(outline);
+}
+
+function getFlushOutlineStyle(outline) {
+  return /\b(solid|dashed|dotted|double|groove|ridge|inset|outset)\b/.test(outline) ? 'solid' : '';
+}
+
+function getFlushOutlineColor(outline) {
+  const colorMatch = outline.match(/(rgba?\([^)]+\)|#[0-9a-fA-F]{3,8}|[a-zA-Z]+)\s*$/);
+  return colorMatch ? colorMatch[1] : '';
+}
+
+function getFlushPadding(style, fontSize) {
+  return {
+    top: resolveLengthPx(style.paddingTop, fontSize) ?? 0,
+    right: resolveLengthPx(style.paddingRight, fontSize) ?? 0,
+    bottom: resolveLengthPx(style.paddingBottom, fontSize) ?? 0,
+    left: resolveLengthPx(style.paddingLeft, fontSize) ?? 0,
+  };
+}
+
+function getFlushChildrenInsulation(ctx) {
+  const insulation = { top: false, right: false, bottom: false, left: false };
+  for (const child of ctx.el.children) updateFlushChildInsulation(insulation, child, ctx);
+  return insulation;
+}
+
+function updateFlushChildInsulation(insulation, child, ctx) {
+  const childStyle = getComputedStyleFor(ctx.win, child);
+  if (!childStyle) return;
+  const childPad = getFlushPadding(childStyle, ctx.fontSize);
+  const childMargin = getFlushMargins(childStyle, ctx.fontSize);
+  markFlushChildBox(insulation, child, ctx);
+  markFlushChildSpacing(insulation, childPad, childMargin);
+}
+
+function getFlushMargins(style, fontSize) {
+  return {
+    top: resolveLengthPx(style.marginTop, fontSize) ?? 0,
+    right: resolveLengthPx(style.marginRight, fontSize) ?? 0,
+    bottom: resolveLengthPx(style.marginBottom, fontSize) ?? 0,
+    left: resolveLengthPx(style.marginLeft, fontSize) ?? 0,
+  };
+}
+
+function markFlushChildBox(insulation, child, ctx) {
+  if (!ctx.rect || typeof child.getBoundingClientRect !== 'function') return;
+  try {
+    const childRect = child.getBoundingClientRect();
+    if (childRect && childRect.width > 0 && childRect.height > 0) {
+      markFlushChildRect(insulation, childRect, ctx.rect);
+    }
+  } catch {}
+}
+
+function markFlushChildRect(insulation, childRect, rect) {
+  const threshold = 4;
+  if (childRect.top - rect.top >= threshold) insulation.top = true;
+  if (rect.right - childRect.right >= threshold) insulation.right = true;
+  if (rect.bottom - childRect.bottom >= threshold) insulation.bottom = true;
+  if (childRect.left - rect.left >= threshold) insulation.left = true;
+}
+
+function markFlushChildSpacing(insulation, childPad, childMargin) {
+  for (const side of ['top', 'right', 'bottom', 'left']) {
+    if (childPad[side] >= 4 || childMargin[side] >= 4) insulation[side] = true;
+  }
+}
+
+function getFlushSides(boundary, padding, insulation, textFlush, fullBleedBgBand) {
+  const flushSides = [];
+  for (const side of ['top', 'right', 'bottom', 'left']) {
+    if (isFlushSide(boundary, padding, insulation, textFlush, fullBleedBgBand, side)) {
+      flushSides.push(side);
     }
   }
+  return flushSides;
+}
 
-  // --- Flush against a visible boundary ---
-  // Fires when a container has a visible boundary (border, outline, OR a
-  // non-transparent background) AND near-zero padding on the bounded
-  // side(s) AND text-bearing children land flush against the boundary.
-  //
-  // Distinct from cramped-padding: that rule needs the element itself to
-  // have direct text (hasDirectText). This rule targets the OPPOSITE
-  // shape — a container with NO direct text, only children — which is
-  // exactly what cramped-padding misses (a section wrapping a label +
-  // list lands a free pass).
-  //
-  // The classic shape: agent writes `padding: 28px 0 0` shorthand on a
-  // section that also has a border, zeroing horizontal padding so the
-  // text-bearing children touch the side borders. Background and
-  // outline count too: a colored card with zero padding has the same
-  // visual failure mode.
-  {
-    const FLUSH_SKIP_TAGS = new Set(['HTML', 'BODY', 'MAIN', 'HEADER', 'FOOTER', 'NAV', 'ARTICLE', 'ASIDE', 'BUTTON', 'A', 'LABEL', 'SUMMARY', 'CODE', 'PRE', 'INPUT', 'TEXTAREA', 'SELECT', 'FORM', 'FIGURE', 'TABLE', 'TBODY', 'THEAD', 'TR', 'TD', 'TH']);
-    const upperTag = tag ? tag.toUpperCase() : '';
-    const elPosition = style.position || '';
-    if (
-      !FLUSH_SKIP_TAGS.has(upperTag) &&
-      !hasDirectText &&
-      !['fixed', 'absolute'].includes(elPosition) &&
-      el.children && el.children.length > 0
-    ) {
-      const borderW = {
-        top:    parseFloat(style.borderTopWidth)    || 0,
-        right:  parseFloat(style.borderRightWidth)  || 0,
-        bottom: parseFloat(style.borderBottomWidth) || 0,
-        left:   parseFloat(style.borderLeftWidth)   || 0,
-      };
-      const borderVisible = {
-        top:    borderW.top    > 0 && !cssColorIsTransparent(style.borderTopColor),
-        right:  borderW.right  > 0 && !cssColorIsTransparent(style.borderRightColor),
-        bottom: borderW.bottom > 0 && !cssColorIsTransparent(style.borderBottomColor),
-        left:   borderW.left   > 0 && !cssColorIsTransparent(style.borderLeftColor),
-      };
-      // Outline detection. jsdom decomposes `border` shorthand into
-      // border{Top,…}Width/Color but does NOT decompose `outline` —
-      // the longhands come back empty when the value was set via the
-      // shorthand. Fall back to parsing `style.outline` ourselves.
-      let outlineW = parseFloat(style.outlineWidth) || 0;
-      let outlineStyleVal = style.outlineStyle || '';
-      let outlineColorVal = style.outlineColor || '';
-      if (!outlineW && style.outline) {
-        const wMatch = style.outline.match(/(\d+(?:\.\d+)?)\s*px/);
-        if (wMatch) outlineW = parseFloat(wMatch[1]) || 0;
-        if (!outlineStyleVal) {
-          outlineStyleVal = /\b(solid|dashed|dotted|double|groove|ridge|inset|outset)\b/.test(style.outline) ? 'solid' : '';
-        }
-        if (!outlineColorVal) {
-          const cMatch = style.outline.match(/(rgba?\([^)]+\)|#[0-9a-fA-F]{3,8}|[a-zA-Z]+)\s*$/);
-          if (cMatch) outlineColorVal = cMatch[1];
-        }
-      }
-      const outlineVisible = outlineW > 0 && !cssColorIsTransparent(outlineColorVal) && outlineStyleVal && outlineStyleVal !== 'none';
-      const bgVisible = hasVisibleBackgroundBoundary(style, el, win);
+function isFlushSide(boundary, padding, insulation, textFlush, fullBleedBgBand, side) {
+  if (!isFlushBackgroundBounded(boundary, fullBleedBgBand, side)) return false;
+  if (!isFlushInsetClear(padding, insulation, side)) return false;
+  return hasFlushTextSide(textFlush, side);
+}
 
-      const anyVisible = borderVisible.top || borderVisible.right || borderVisible.bottom || borderVisible.left || outlineVisible || bgVisible;
-      if (anyVisible) {
-        // Resolve padding to px (jsdom returns raw "1.5rem" etc., not the
-        // computed px value; parseFloat would strip the unit and treat
-        // 1.5rem as 1.5px, false-flagging legitimate insets).
-        const pad = {
-          top:    resolveLengthPx(style.paddingTop,    fontSize) ?? 0,
-          right:  resolveLengthPx(style.paddingRight,  fontSize) ?? 0,
-          bottom: resolveLengthPx(style.paddingBottom, fontSize) ?? 0,
-          left:   resolveLengthPx(style.paddingLeft,   fontSize) ?? 0,
-        };
-        const PAD_THRESHOLD = 2;
-        // Children-insulate-this-side: a side is insulated if ANY direct
-        // child has its own padding ≥ 4px on that side. Rationale: in
-        // typical flow, only the first/last (or leftmost/rightmost)
-        // children actually sit at the parent's edges. If even one of
-        // them has its own padding, the visual flush is broken on that
-        // side. Classic example: a column-flow card frame where the
-        // top child (header) has padding-top:12 and the bottom child
-        // (footer) has padding-bottom:8 — the parent's padding:0 doesn't
-        // matter; nothing is actually flush. The `any-child-insulates`
-        // heuristic accepts some false negatives (a card with one heavily
-        // padded middle child won't flag) for far fewer false positives.
-        const CHILD_INSULATE_THRESHOLD = 4;
-        const childrenInsulate = { top: false, right: false, bottom: false, left: false };
-        for (const child of el.children) {
-          let childStyle = getComputedStyleFor(win, child);
-          if (!childStyle) continue;
-          const childPad = {
-            top:    resolveLengthPx(childStyle.paddingTop,    fontSize) ?? 0,
-            right:  resolveLengthPx(childStyle.paddingRight,  fontSize) ?? 0,
-            bottom: resolveLengthPx(childStyle.paddingBottom, fontSize) ?? 0,
-            left:   resolveLengthPx(childStyle.paddingLeft,   fontSize) ?? 0,
-          };
-          const childMargin = {
-            top:    resolveLengthPx(childStyle.marginTop,    fontSize) ?? 0,
-            right:  resolveLengthPx(childStyle.marginRight,  fontSize) ?? 0,
-            bottom: resolveLengthPx(childStyle.marginBottom, fontSize) ?? 0,
-            left:   resolveLengthPx(childStyle.marginLeft,   fontSize) ?? 0,
-          };
-          if (rect && typeof child.getBoundingClientRect === 'function') {
-            try {
-              const childRect = child.getBoundingClientRect();
-              if (childRect && childRect.width > 0 && childRect.height > 0) {
-                if (childRect.top - rect.top >= CHILD_INSULATE_THRESHOLD) childrenInsulate.top = true;
-                if (rect.right - childRect.right >= CHILD_INSULATE_THRESHOLD) childrenInsulate.right = true;
-                if (rect.bottom - childRect.bottom >= CHILD_INSULATE_THRESHOLD) childrenInsulate.bottom = true;
-                if (childRect.left - rect.left >= CHILD_INSULATE_THRESHOLD) childrenInsulate.left = true;
-              }
-            } catch {}
-          }
-          for (const s of ['top', 'right', 'bottom', 'left']) {
-            if (childPad[s] >= CHILD_INSULATE_THRESHOLD || childMargin[s] >= CHILD_INSULATE_THRESHOLD) {
-              childrenInsulate[s] = true;
-            }
-          }
-        }
+function isFlushBackgroundBounded(boundary, fullBleedBgBand, side) {
+  const isHorizontalEdge = side === 'left' || side === 'right';
+  const bgBoundsSide = boundary.bgVisible && !(fullBleedBgBand && isHorizontalEdge);
+  return boundary.borderVisible[side] || boundary.outlineVisible || bgBoundsSide;
+}
 
-        const textFlush = rect ? textDescendantsFlushSides(el, rect) : null;
-        const fullBleedBgBand = rect && viewportWidth > 0 && rect.width >= viewportWidth * 0.94 && bgVisible && !outlineVisible;
-        const flushSides = [];
-        for (const side of ['top', 'right', 'bottom', 'left']) {
-          const bgBoundsSide = bgVisible && !(fullBleedBgBand && (side === 'left' || side === 'right'));
-          const sideBounded = borderVisible[side] || outlineVisible || bgBoundsSide;
-          if (sideBounded && pad[side] <= PAD_THRESHOLD && !childrenInsulate[side] && (!textFlush || textFlush[side])) {
-            flushSides.push(side);
-          }
-        }
+function isFlushInsetClear(padding, insulation, side) {
+  return padding[side] <= 2 && !insulation[side];
+}
 
-        if (flushSides.length > 0) {
-          // Confirm at least one direct child has substantial text content
-          // (> 4 chars). Without this, the flush is harmless: e.g. an
-          // image-only card.
-          let hasTextChild = false;
-          for (const child of el.children) {
-            const childText = (child.textContent || '').trim();
-            if (childText.length > 4) { hasTextChild = true; break; }
-          }
-          if (hasTextChild) {
-            const cls = (typeof el.className === 'string' && el.className.trim())
-              ? el.className.trim().split(/\s+/)[0]
-              : '';
-            const boundaryParts = [];
-            const borderSidesVisible = ['top', 'right', 'bottom', 'left'].filter(s => borderVisible[s]);
-            if (borderSidesVisible.length === 4) boundaryParts.push('border');
-            else if (borderSidesVisible.length > 0) boundaryParts.push(`border-${borderSidesVisible.join('/')}`);
-            if (outlineVisible) boundaryParts.push('outline');
-            if (bgVisible) boundaryParts.push('bg');
-            const sidesLabel = flushSides.length === 4 ? 'all sides' : flushSides.join('/');
-            const ident = cls
-              ? `<${tag.toLowerCase()}> "${cls}"`
-              : `<${tag.toLowerCase()}>`;
-            findings.push({
-              id: 'cramped-padding',
-              snippet: `${ident}: children flush against ${boundaryParts.join('+')} on ${sidesLabel} (no inset)`,
-            });
-          }
-        }
-      }
-    }
+function hasFlushTextSide(textFlush, side) {
+  return !textFlush || textFlush[side];
+}
+
+function hasFlushTextChild(el) {
+  for (const child of el.children) {
+    if ((child.textContent || '').trim().length > 4) return true;
   }
+  return false;
+}
 
-  // --- Body text touching viewport edge --- (browser-only: needs rect)
-  // Catches the failure mode where the agent ships body paragraphs
-  // with NO container providing horizontal padding — text bleeds
-  // directly to the viewport edge. Different from cramped-padding,
-  // which requires a colored/bordered container. Here the failure
-  // is the absence of the container entirely.
-  //
-  // Gate aggressively to avoid false positives:
-  //   - <p> or <li> only (body content; not headings, not nav, not
-  //     wrappers)
-  //   - text > 40 chars (paragraph-like, not a label)
-  //   - rect.width > 50% of viewport (real body, not a pull-quote)
-  //   - rect.left < 16 OR rect.right > viewport - 16 (actually
-  //     touching the edge)
-  //   - not inside <nav> or <header> (those legitimately bleed)
-  //   - element itself has no background-color (intentional full-bleed
-  //     sections set a bg-color and provide their own internal padding)
-  if (rect && hasDirectText && textLen > 40 && ['P', 'LI'].includes(tag.toUpperCase()) && viewportWidth > 0) {
-    const inNavHeader = el.closest && (el.closest('nav') || el.closest('header'));
-    const hasOwnBg = style.backgroundColor && style.backgroundColor !== 'rgba(0, 0, 0, 0)' && style.backgroundColor !== 'transparent';
-    const isPositioned = ['fixed', 'absolute'].includes(style.position || '');
-    const widthRatio = rect.width / viewportWidth;
-    const leftClose = rect.left < 16;
-    const rightClose = rect.right > viewportWidth - 16;
-    if (!inNavHeader && !hasOwnBg && !isPositioned && widthRatio > 0.5 && (leftClose || rightClose)) {
-      const which = leftClose && rightClose
-        ? `left ${Math.round(rect.left)}px / right ${Math.round(viewportWidth - rect.right)}px`
-        : leftClose
-          ? `left ${Math.round(rect.left)}px`
-          : `right ${Math.round(viewportWidth - rect.right)}px`;
-      findings.push({ id: 'body-text-viewport-edge', snippet: `<${tag.toLowerCase()}> with ${textLen}-char body bleeds to viewport edge (${which})` });
-    }
+function buildFlushFinding(ctx, boundary, flushSides) {
+  const boundaryParts = getFlushBoundaryParts(boundary);
+  const sidesLabel = flushSides.length === 4 ? 'all sides' : flushSides.join('/');
+  const ident = getFlushElementIdentity(ctx.el, ctx.tag);
+  return {
+    id: 'cramped-padding',
+    snippet: `${ident}: children flush against ${boundaryParts.join('+')} on ${sidesLabel} (no inset)`,
+  };
+}
+
+function getFlushBoundaryParts(boundary) {
+  const parts = [];
+  const visibleSides = ['top', 'right', 'bottom', 'left'].filter(side => boundary.borderVisible[side]);
+  if (visibleSides.length === 4) parts.push('border');
+  else if (visibleSides.length > 0) parts.push(`border-${visibleSides.join('/')}`);
+  if (boundary.outlineVisible) parts.push('outline');
+  if (boundary.bgVisible) parts.push('bg');
+  return parts;
+}
+
+function getFlushElementIdentity(el, tag) {
+  const className = typeof el.className === 'string' && el.className.trim()
+    ? el.className.trim().split(/\s+/)[0]
+    : '';
+  return className ? `<${tag.toLowerCase()}> "${className}"` : `<${tag.toLowerCase()}>`;
+}
+
+function checkQualityBodyTextViewportEdge(ctx) {
+  const { findings, tag, textLen } = ctx;
+  const edge = getBodyTextViewportEdge(ctx);
+  if (!edge) return;
+  findings.push({ id: 'body-text-viewport-edge', snippet: `<${tag.toLowerCase()}> with ${textLen}-char body bleeds to viewport edge (${edge})` });
+}
+
+function getBodyTextViewportEdge(ctx) {
+  if (!isBodyTextViewportCandidate(ctx)) return null;
+  const state = getBodyTextEdgeState(ctx);
+  if (!isBodyTextAtViewportEdge(state)) return null;
+  return getBodyTextEdgeLabel(ctx.rect, ctx.viewportWidth, state.leftClose, state.rightClose);
+}
+
+function isBodyTextViewportCandidate(ctx) {
+  const { rect, hasDirectText, textLen, tag, viewportWidth } = ctx;
+  return rect && hasDirectText && textLen > 40 && ['P', 'LI'].includes(tag.toUpperCase()) && viewportWidth > 0;
+}
+
+function getBodyTextEdgeState(ctx) {
+  const { el, style, rect, viewportWidth } = ctx;
+  return {
+    inNavHeader: el.closest && (el.closest('nav') || el.closest('header')),
+    hasOwnBg: style.backgroundColor && style.backgroundColor !== 'rgba(0, 0, 0, 0)' && style.backgroundColor !== 'transparent',
+    isPositioned: ['fixed', 'absolute'].includes(style.position || ''),
+    widthRatio: rect.width / viewportWidth,
+    leftClose: rect.left < 16,
+    rightClose: rect.right > viewportWidth - 16,
+  };
+}
+
+function isBodyTextAtViewportEdge(state) {
+  return !state.inNavHeader && !state.hasOwnBg && !state.isPositioned
+    && state.widthRatio > 0.5 && (state.leftClose || state.rightClose);
+}
+
+function getBodyTextEdgeLabel(rect, viewportWidth, leftClose, rightClose) {
+  if (leftClose && rightClose) {
+    return `left ${Math.round(rect.left)}px / right ${Math.round(viewportWidth - rect.right)}px`;
   }
+  if (leftClose) return `left ${Math.round(rect.left)}px`;
+  return `right ${Math.round(viewportWidth - rect.right)}px`;
+}
 
+
+function checkQualityTightLeading(ctx) {
+  const { tag, hasDirectText, textLen, fontSize, lineHeightPx, findings } = ctx;
   // --- Tight line height ---
   if (hasDirectText && textLen > 50 && !['h1','h2','h3','h4','h5','h6'].includes(tag)) {
     if (lineHeightPx != null && fontSize > 0) {
@@ -3351,6 +3452,11 @@ function checkQuality(opts) {
     }
   }
 
+
+}
+
+function checkQualityJustifiedText(ctx) {
+  const { style, hasDirectText, findings } = ctx;
   // --- Justified text (without hyphens) ---
   if (hasDirectText && style.textAlign === 'justify') {
     const hyphens = style.hyphens || style.webkitHyphens || '';
@@ -3359,6 +3465,11 @@ function checkQuality(opts) {
     }
   }
 
+
+}
+
+function checkQualityTinyText(ctx) {
+  const { el, tag, style, hasDirectText, textLen, fontSize, findings } = ctx;
   // --- Tiny body text ---
   // Only flag actual body content, not UI labels (buttons, tabs, badges, captions, footer text, etc.)
   if (hasDirectText && textLen > 20 && fontSize < 12) {
@@ -3370,62 +3481,60 @@ function checkQuality(opts) {
     }
   }
 
-  // --- Undersized functional / UI text ---
-  // Complements `tiny-text` above, which owns long body copy and deliberately
-  // EXEMPTS the UI furniture layer (nav, footer, links, buttons, labels,
-  // uppercase micro-labels). This rule targets exactly that blind spot: the
-  // interactive and short content-bearing text — nav items, buttons, labels,
-  // table cells, meta rows, timecodes — shipped below an 11px floor.
-  //
-  // The live failure it closes: a build shipped its entire furniture layer at
-  // 8px, and the design hook waved it through because 8px had been added to
-  // the DESIGN.md size ramp. Being on the ramp is a token argument, not a
-  // legibility one, so this rule ignores the design system entirely — a value
-  // on the ramp is still flagged.
-  //
-  // Floors: 11px for anything functional. The floor holds inside a footer;
-  // only NON-interactive legal smallprint gets the softer 10px floor. Exempts
-  // sup/sub, visually-hidden (sr-only) text, and code/terminal contexts.
-  // Uppercase letterspaced micro-labels are still functional — not exempt.
-  {
-    const directText = [...el.childNodes]
-      .filter(n => n.nodeType === 3)
-      .map(n => n.textContent || '')
-      .join('')
-      .replace(/\s+/g, ' ')
-      .trim();
-    const dtLen = directText.length;
-    // `option` renders (in native select popups) so it stays a local skip;
-    // script/style/title/noscript/head-descendants and display:none /
-    // visibility:hidden are handled by isNonRenderedText (shared with tiny-text).
-    const UI_SKIP_TAGS = new Set(['sub', 'sup', 'option']);
-    // jsdom resolves the parent chain in resolveFontSizePx, so em/rem/%-sized
-    // text that computes at or above the floor never reaches here. The browser
-    // adapter additionally catches values only resolvable with real layout
-    // (e.g. viewport-relative units, cascade winners set in linked sheets).
-    if (fontSize > 0 && fontSize < 11 && dtLen >= 2 && !UI_SKIP_TAGS.has(tag) && !isNonRenderedText(el, tag, style)) {
-      const EXEMPT_CONTEXT = 'pre, code, kbd, samp, var, svg, [aria-hidden="true"], [class*="terminal" i], [class*="console" i], [class*="code" i], [class*="mock" i], [class*="editor" i], [class*="syntax" i], [class*="diff" i]';
-      const isExemptContext = (el.matches && el.matches(EXEMPT_CONTEXT)) || (el.closest && el.closest(EXEMPT_CONTEXT));
-      if (!isExemptContext && !isVisuallyHidden(el, style)) {
-        const INTERACTIVE = 'a[href], button, summary, label, select, textarea, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], [role="checkbox"], [role="radio"], [role="switch"], [role="treeitem"], [tabindex]';
-        const FURNITURE = 'nav, [role="navigation"], td, th, [role="gridcell"], [role="cell"], caption, figcaption, dt, dd, footer, [class*="meta" i], [class*="label" i], [class*="badge" i], [class*="chip" i], [class*="pill" i], [class*="tag" i], [class*="kicker" i], [class*="eyebrow" i], [class*="breadcrumb" i], [class*="timestamp" i], [class*="category" i], [class*="caption" i], [class*="nav" i]';
-        const SMALLPRINT = 'small, footer, [class*="legal" i], [class*="copyright" i], [class*="fineprint" i], [class*="fine-print" i], [class*="smallprint" i], [class*="small-print" i], [class*="disclaimer" i], [class*="disclosure" i], [class*="footnote" i]';
-        const isInteractive = (el.matches && el.matches(INTERACTIVE)) || (el.closest && el.closest(INTERACTIVE));
-        const isFurniture = (el.matches && el.matches(FURNITURE)) || (el.closest && el.closest(FURNITURE));
-        const isSmallprint = (el.matches && el.matches(SMALLPRINT)) || (el.closest && el.closest(SMALLPRINT));
-        const floor = (!isInteractive && isSmallprint) ? 10 : 11;
-        // Fire on functional text only: interactive, structural furniture, or
-        // any short (<=20-char) run — the label / meta / timecode shape. Long
-        // non-furniture body copy stays with `tiny-text`, so the two rules
-        // never double-flag the same element.
-        if (fontSize < floor && (isInteractive || isFurniture || dtLen <= 20)) {
-          const excerpt = directText.slice(0, 40);
-          findings.push({ id: 'undersized-ui-text', snippet: `${fontSize}px functional text "${excerpt}" (below ${floor}px floor)` });
-        }
-      }
-    }
-  }
 
+}
+
+function checkQualityUndersizedUiText(ctx) {
+  const { el, style, fontSize, findings } = ctx;
+  const directText = getDirectElementText(el);
+  if (!isUndersizedTextCandidate(ctx, directText)) return;
+  const context = getUndersizedTextContext(el);
+  if (context.exempt || isVisuallyHidden(el, style)) return;
+  const floor = getUndersizedTextFloor(context);
+  if (fontSize < floor && (context.interactive || context.furniture || directText.length <= 20)) {
+    findings.push({ id: 'undersized-ui-text', snippet: `${fontSize}px functional text "${directText.slice(0, 40)}" (below ${floor}px floor)` });
+  }
+}
+
+function getDirectElementText(el) {
+  return [...el.childNodes]
+    .filter(node => node.nodeType === 3)
+    .map(node => node.textContent || '')
+    .join('')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isUndersizedTextCandidate(ctx, directText) {
+  const { el, tag, style, fontSize } = ctx;
+  const uiSkipTags = new Set(['sub', 'sup', 'option']);
+  return fontSize > 0 && fontSize < 11 && directText.length >= 2
+    && !uiSkipTags.has(tag) && !isNonRenderedText(el, tag, style);
+}
+
+function getUndersizedTextContext(el) {
+  const exemptSelector = 'pre, code, kbd, samp, var, svg, [aria-hidden="true"], [class*="terminal" i], [class*="console" i], [class*="code" i], [class*="mock" i], [class*="editor" i], [class*="syntax" i], [class*="diff" i]';
+  const interactiveSelector = 'a[href], button, summary, label, select, textarea, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], [role="checkbox"], [role="radio"], [role="switch"], [role="treeitem"], [tabindex]';
+  const furnitureSelector = 'nav, [role="navigation"], td, th, [role="gridcell"], [role="cell"], caption, figcaption, dt, dd, footer, [class*="meta" i], [class*="label" i], [class*="badge" i], [class*="chip" i], [class*="pill" i], [class*="tag" i], [class*="kicker" i], [class*="eyebrow" i], [class*="breadcrumb" i], [class*="timestamp" i], [class*="category" i], [class*="caption" i], [class*="nav" i]';
+  const smallprintSelector = 'small, footer, [class*="legal" i], [class*="copyright" i], [class*="fineprint" i], [class*="fine-print" i], [class*="smallprint" i], [class*="small-print" i], [class*="disclaimer" i], [class*="disclosure" i], [class*="footnote" i]';
+  return {
+    exempt: matchesQualityContext(el, exemptSelector),
+    interactive: matchesQualityContext(el, interactiveSelector),
+    furniture: matchesQualityContext(el, furnitureSelector),
+    smallprint: matchesQualityContext(el, smallprintSelector),
+  };
+}
+
+function matchesQualityContext(el, selector) {
+  return (el.matches && el.matches(selector)) || (el.closest && el.closest(selector));
+}
+
+function getUndersizedTextFloor(context) {
+  return !context.interactive && context.smallprint ? 10 : 11;
+}
+
+function checkQualityAllCapsBody(ctx) {
+  const { tag, style, hasDirectText, textLen, findings } = ctx;
   // --- All-caps body text ---
   if (hasDirectText && textLen > 30 && style.textTransform === 'uppercase') {
     if (!['h1','h2','h3','h4','h5','h6'].includes(tag)) {
@@ -3433,6 +3542,11 @@ function checkQuality(opts) {
     }
   }
 
+
+}
+
+function checkQualityWideTracking(ctx) {
+  const { style, hasDirectText, textLen, fontSize, letterSpacingPx, findings } = ctx;
   // --- Wide letter spacing on body text ---
   if (hasDirectText && textLen > 20 && style.textTransform !== 'uppercase') {
     if (letterSpacingPx != null && letterSpacingPx > 0 && fontSize > 0) {
@@ -3443,6 +3557,11 @@ function checkQuality(opts) {
     }
   }
 
+
+}
+
+function checkQualityCrushedTracking(ctx) {
+  const { el, hasDirectText, textLen, fontSize, letterSpacingPx, findings } = ctx;
   // --- Crushed letter spacing (mirror of wide-tracking) ---
   // Tracking pulled tighter than ~-0.05em crushes characters into each other.
   // Optical tightening that display type legitimately wants (around -0.02em)
@@ -3457,7 +3576,6 @@ function checkQuality(opts) {
     }
   }
 
-  return findings;
 }
 
 function checkElementQualityDOM(el) {

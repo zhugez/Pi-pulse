@@ -35,142 +35,122 @@ export function createLiveSessionStore({ cwd = process.cwd(), sessionId } = {}) 
   /** @type {Map<string, { snapshot: object, nextSeq: number, journalPath: string, size: number, mtimeMs: number }>} */
   const derived = new Map();
 
-  function getReadableJournalPath(id) {
-    const primary = getJournalPath(rootDir, id);
-    if (fs.existsSync(primary)) return primary;
-    const legacy = getJournalPath(legacyRootDir, id);
-    if (fs.existsSync(legacy)) return legacy;
-    return primary;
-  }
-
-  /**
-   * The current derived state for a session, from the in-memory cache when the
-   * journal has not moved, from the snapshot file when that file is provably
-   * current, and from a full replay otherwise.
-   */
-  function readState(id, { allowSnapshotFile = true } = {}) {
-    const journalPath = getReadableJournalPath(id);
-    const stat = statOrNull(journalPath);
-    const size = stat ? stat.size : -1;
-    const mtimeMs = stat ? stat.mtimeMs : -1;
-
-    const cached = derived.get(id);
-    if (cached && cached.journalPath === journalPath && cached.size === size && cached.mtimeMs === mtimeMs) {
-      return cached;
-    }
-
-    if (allowSnapshotFile && stat) {
-      const hydrated = readSnapshotFile(getSnapshotPath(rootDir, id), id, size);
-      if (hydrated) {
-        const entry = { ...hydrated, journalPath, size, mtimeMs };
-        derived.set(id, entry);
-        return entry;
-      }
-    }
-
-    const rebuilt = rebuildSnapshotFromJournal(journalPath, id);
-    const entry = { snapshot: rebuilt.snapshot, nextSeq: rebuilt.nextSeq, journalPath, size, mtimeMs };
-    derived.set(id, entry);
-    return entry;
-  }
-
-  function persist(id, snapshot, nextSeq) {
-    const snapshotPath = getSnapshotPath(rootDir, id);
-    const journalPath = getReadableJournalPath(id);
-    const stat = statOrNull(journalPath);
-    writeSnapshot(snapshotPath, snapshot, { journalBytes: stat ? stat.size : -1, nextSeq });
-    derived.set(id, {
-      snapshot,
-      nextSeq,
-      journalPath,
-      size: stat ? stat.size : -1,
-      mtimeMs: stat ? stat.mtimeMs : -1,
-    });
-  }
-
+  const context = { rootDir, legacyRootDir, sessionId, derived };
+  context.readState = (id, opts) => readSessionState(context, id, opts);
+  context.persist = (id, snapshot, nextSeq) => persistSessionState(context, id, snapshot, nextSeq);
   return {
     rootDir,
     legacyRootDir,
-    appendEvent(event) {
-      const normalized = normalizeEvent(event, sessionId);
-      const journalPath = getJournalPath(rootDir, normalized.id);
-      const legacyJournalPath = getJournalPath(legacyRootDir, normalized.id);
-      if (!fs.existsSync(journalPath) && fs.existsSync(legacyJournalPath)) {
-        fs.copyFileSync(legacyJournalPath, journalPath);
-        // The readable path just moved from legacy to primary; anything derived
-        // against the old path describes a file this session no longer reads.
-        derived.delete(normalized.id);
-      }
-      // Reuse the derived state when the journal has not changed under us, and
-      // apply the new event on top of it. Correctness still comes from the
-      // journal: any append from another process invalidates the entry above
-      // and this replays before writing, so sequence numbers and phase fences
-      // are never taken from a stale copy.
-      const prior = readState(normalized.id);
-      const entry = {
-        seq: prior.nextSeq,
-        id: normalized.id,
-        type: normalized.type,
-        ts: new Date().toISOString(),
-        event: normalized,
-      };
-      fs.appendFileSync(journalPath, JSON.stringify(entry) + '\n');
-      const next = applyEvent(prior.snapshot, entry);
-      persist(normalized.id, next, prior.nextSeq + 1);
-      return next;
-    },
-    /**
-     * True when a journal exists for the id in either root. appendEvent
-     * CREATES a journal for any id it is handed, so callers that should only
-     * ever touch existing sessions (browser checkpoints, mount acks) check
-     * here first — otherwise a stale id from another project's browser
-     * storage materializes a ghost session in this store.
-     */
-    has(id) {
-      if (!id || typeof id !== 'string') return false;
-      return fs.existsSync(getJournalPath(rootDir, id))
-        || fs.existsSync(getJournalPath(legacyRootDir, id));
-    },
-    /**
-     * Read-only. `live-status` and `live-resume` call this against a session a
-     * running server owns; writing the snapshot file here made every read a
-     * write and let a reader's replay of a half-written journal land on disk.
-     * Snapshot files are written by appendEvent and by flush().
-     */
-    getSnapshot(id = sessionId, opts = {}) {
-      if (!id) throw new Error('session id required');
-      const { snapshot } = readState(id);
-      if (!opts.includeCompleted && COMPLETED_PHASES.has(snapshot.phase)) return null;
-      return snapshot;
-    },
-    /**
-     * Write the snapshot file for a session without appending an event. The
-     * durable truth is the journal, so this only refreshes the read cache other
-     * processes use; callers that need the state itself should use getSnapshot.
-     */
-    flush(id = sessionId) {
-      if (!id) throw new Error('session id required');
-      const state = readState(id, { allowSnapshotFile: false });
-      persist(id, state.snapshot, state.nextSeq);
-      return state.snapshot;
-    },
-    listActiveSessions() {
-      const ids = new Set();
-      for (const dir of [legacyRootDir, rootDir]) {
-        if (!fs.existsSync(dir)) continue;
-        for (const name of fs.readdirSync(dir)) {
-          if (name.endsWith('.jsonl')) ids.add(name.slice(0, -'.jsonl'.length));
-        }
-      }
-      // Each id goes through readState, so a session whose journal has not moved
-      // since it was last derived costs a stat and nothing more. The server calls
-      // this on every /status and on every SSE connect.
-      return [...ids]
-        .sort()
-        .map((id) => this.getSnapshot(id))
-        .filter(Boolean);
-    },
+    appendEvent: (event) => appendSessionEvent(context, event),
+    has: (id) => hasSession(context, id),
+    getSnapshot: (id = sessionId, opts = {}) => getSessionSnapshot(context, id, opts),
+    flush: (id = sessionId) => flushSession(context, id),
+    listActiveSessions: () => listActiveSessions(context),
   };
+}
+
+function getReadableJournalPath({ rootDir, legacyRootDir }, id) {
+  const primary = getJournalPath(rootDir, id);
+  if (fs.existsSync(primary)) return primary;
+  const legacy = getJournalPath(legacyRootDir, id);
+  if (fs.existsSync(legacy)) return legacy;
+  return primary;
+}
+
+function readSessionState(context, id, { allowSnapshotFile = true } = {}) {
+  const journalPath = getReadableJournalPath(context, id);
+  const stat = statOrNull(journalPath);
+  const size = stat ? stat.size : -1;
+  const mtimeMs = stat ? stat.mtimeMs : -1;
+  const cached = context.derived.get(id);
+  if (isCurrentDerivedState(cached, journalPath, size, mtimeMs)) return cached;
+  if (allowSnapshotFile && stat) {
+    const hydrated = readSnapshotFile(getSnapshotPath(context.rootDir, id), id, size);
+    if (hydrated) return cacheDerivedState(context, id, hydrated, journalPath, size, mtimeMs);
+  }
+  const rebuilt = rebuildSnapshotFromJournal(journalPath, id);
+  return cacheDerivedState(context, id, rebuilt, journalPath, size, mtimeMs);
+}
+
+function isCurrentDerivedState(cached, journalPath, size, mtimeMs) {
+  return cached && cached.journalPath === journalPath && cached.size === size && cached.mtimeMs === mtimeMs;
+}
+
+function cacheDerivedState(context, id, state, journalPath, size, mtimeMs) {
+  const entry = state.snapshot
+    ? { snapshot: state.snapshot, nextSeq: state.nextSeq, journalPath, size, mtimeMs }
+    : { ...state, journalPath, size, mtimeMs };
+  context.derived.set(id, entry);
+  return entry;
+}
+
+function persistSessionState(context, id, snapshot, nextSeq) {
+  const snapshotPath = getSnapshotPath(context.rootDir, id);
+  const journalPath = getReadableJournalPath(context, id);
+  const stat = statOrNull(journalPath);
+  writeSnapshot(snapshotPath, snapshot, { journalBytes: stat ? stat.size : -1, nextSeq });
+  context.derived.set(id, {
+    snapshot,
+    nextSeq,
+    journalPath,
+    size: stat ? stat.size : -1,
+    mtimeMs: stat ? stat.mtimeMs : -1,
+  });
+}
+
+function appendSessionEvent(context, event) {
+  const { rootDir, legacyRootDir, sessionId, derived, readState, persist } = context;
+  const normalized = normalizeEvent(event, sessionId);
+  const journalPath = getJournalPath(rootDir, normalized.id);
+  const legacyJournalPath = getJournalPath(legacyRootDir, normalized.id);
+  if (!fs.existsSync(journalPath) && fs.existsSync(legacyJournalPath)) {
+    fs.copyFileSync(legacyJournalPath, journalPath);
+    derived.delete(normalized.id);
+  }
+  const prior = readState(normalized.id);
+  const entry = {
+    seq: prior.nextSeq,
+    id: normalized.id,
+    type: normalized.type,
+    ts: new Date().toISOString(),
+    event: normalized,
+  };
+  fs.appendFileSync(journalPath, JSON.stringify(entry) + '\n');
+  const next = applyEvent(prior.snapshot, entry);
+  persist(normalized.id, next, prior.nextSeq + 1);
+  return next;
+}
+
+function hasSession({ rootDir, legacyRootDir }, id) {
+  if (!id || typeof id !== 'string') return false;
+  return fs.existsSync(getJournalPath(rootDir, id))
+    || fs.existsSync(getJournalPath(legacyRootDir, id));
+}
+
+function getSessionSnapshot({ readState }, id, opts) {
+  if (!id) throw new Error('session id required');
+  const { snapshot } = readState(id);
+  if (!opts.includeCompleted && COMPLETED_PHASES.has(snapshot.phase)) return null;
+  return snapshot;
+}
+
+function flushSession({ readState, persist }, id) {
+  if (!id) throw new Error('session id required');
+  const state = readState(id, { allowSnapshotFile: false });
+  persist(id, state.snapshot, state.nextSeq);
+  return state.snapshot;
+}
+
+function listActiveSessions({ legacyRootDir, rootDir, readState, sessionId, ...context }) {
+  const ids = new Set();
+  for (const dir of [legacyRootDir, rootDir]) {
+    if (!fs.existsSync(dir)) continue;
+    for (const name of fs.readdirSync(dir)) {
+      if (name.endsWith('.jsonl')) ids.add(name.slice(0, -'.jsonl'.length));
+    }
+  }
+  const getSnapshot = (id) => getSessionSnapshot({ ...context, readState, sessionId }, id, {});
+  return [...ids].sort().map(getSnapshot).filter(Boolean);
 }
 
 function statOrNull(filePath) {
@@ -309,237 +289,333 @@ function rebuildSnapshotFromJournal(journalPath, id) {
   return { snapshot, diagnostics, nextSeq };
 }
 
+const EVENT_HANDLERS = {
+  generate: applyGenerateEvent,
+  variant_plan: applyVariantPlanEvent,
+  detector_waivers: applyDetectorWaiversEvent,
+  agent_phase: applyAgentPhaseEvent,
+  variants_ready: applyVariantsReadyEvent,
+  agent_done: applyVariantsReadyEvent,
+  variant_mounted: applyVariantMountedEvent,
+  variant_mount_failed: applyVariantMountFailedEvent,
+  checkpoint: applyCheckpointEvent,
+  accept: applyAcceptEvent,
+  accept_intent: applyAcceptEvent,
+  manual_edit_apply: applyManualEditApplyEvent,
+  steer: applySteerEvent,
+  carbonize_cleanup: applyCarbonizeCleanupEvent,
+  steer_done: applySteerDoneEvent,
+  discard: applyDiscardEvent,
+  discarded: applyDiscardedEvent,
+  complete: applyCompleteEvent,
+  agent_error: applyAgentErrorEvent,
+};
+
 function applyEvent(snapshot, entry) {
   const event = entry.event || entry;
-  const next = {
+  const next = createEventSnapshot(snapshot, entry);
+  (EVENT_HANDLERS[event.type] || applyUnknownEvent)(next, event, entry);
+  return next;
+}
+
+function createEventSnapshot(snapshot, entry) {
+  return {
     ...snapshot,
+    ...copyEventCollections(snapshot),
+    ...copyEventArrays(snapshot),
+    ...copyEventMetadata(snapshot, entry),
+  };
+}
+
+function copyEventCollections(snapshot) {
+  return {
     paramValues: { ...(snapshot.paramValues || {}) },
     sourceMarkers: { ...(snapshot.sourceMarkers || {}) },
     generationTimings: { ...(snapshot.generationTimings || {}) },
     variantPlan: snapshot.variantPlan || null,
+  };
+}
+
+function copyEventArrays(snapshot) {
+  return {
     annotationArtifacts: [...(snapshot.annotationArtifacts || [])],
     mountedVariants: [...(snapshot.mountedVariants || [])],
     mountFailures: [...(snapshot.mountFailures || [])],
-    renderState: snapshot.renderState ?? null,
     diagnostics: [...(snapshot.diagnostics || [])],
+  };
+}
+
+function copyEventMetadata(snapshot, entry) {
+  return {
+    renderState: snapshot.renderState ?? null,
     updatedAt: entry.ts || new Date().toISOString(),
   };
-
-  switch (event.type) {
-    case 'generate':
-      next.phase = 'generate_requested';
-      next.pageUrl = event.pageUrl ?? next.pageUrl;
-      next.expectedVariants = event.count ?? next.expectedVariants;
-      next.pendingEventSeq = entry.seq ?? next.pendingEventSeq;
-      next.pendingEvent = toPendingEvent(event);
-      next.variantPlan = null;
-      // A new cycle publishes new files: everything the browser told us about
-      // the previous batch is now about modules that no longer exist.
-      next.mountedVariants = [];
-      next.mountFailures = [];
-      next.renderState = null;
-      if (event.screenshotPath) upsertArtifact(next.annotationArtifacts, { type: 'screenshot', path: event.screenshotPath });
-      break;
-    case 'variant_plan':
-      if (!next.generationCanceled && !GENERATION_FENCED_PHASES.has(next.phase)) {
-        next.variantPlan = event.plan ?? next.variantPlan;
-      }
-      break;
-    case 'detector_waivers':
-      if (!next.generationCanceled && !GENERATION_FENCED_PHASES.has(next.phase)) {
-        next.detectorWaivers = [
-          ...(next.detectorWaivers || []),
-          ...(Array.isArray(event.waivers) ? event.waivers : []),
-        ];
-      }
-      break;
-    case 'agent_phase':
-      next.generationPhase = event.phase ?? next.generationPhase;
-      if (event.phase) {
-        next.generationTimings[event.phase] = {
-          at: event.at ?? (Date.parse(entry.ts || '') || null),
-          durationMs: event.durationMs ?? null,
-        };
-      }
-      break;
-    case 'variants_ready':
-    case 'agent_done':
-      if ((next.generationCanceled || GENERATION_FENCED_PHASES.has(next.phase))
-          && !(event.type === 'agent_done' && event.carbonize === true && next.phase === 'accept_requested')) {
-        next.diagnostics.push({
-          error: 'late_generation_event_ignored',
-          type: event.type,
-          phase: next.phase,
-        });
-        break;
-      }
-      next.phase = event.carbonize === true ? 'carbonize_required' : 'variants_ready';
-      // Durable completion marker: later browser checkpoints (a resumed page
-      // reporting phase "generating") regress `phase`, but generation staying
-      // finished is monotone — the live server keys missed-`done` redelivery
-      // on this field.
-      next.generationCompletedAt = event.at ?? (Date.parse(entry.ts || '') || Date.now());
-      next.sourceFile = event.sourceFile ?? event.file ?? next.sourceFile;
-      next.previewFile = event.previewFile ?? next.previewFile;
-      next.previewMode = event.previewMode ?? next.previewMode;
-      next.arrivedVariants = event.arrivedVariants ?? (next.expectedVariants || next.arrivedVariants || 0);
-      next.pendingEventSeq = null;
-      next.pendingEvent = null;
-      if (event.carbonize === true) {
-        next.diagnostics.push({
-          error: 'carbonize_cleanup_required',
-          file: event.file || null,
-          message: 'Accepted variant still has carbonize markers that must be folded into source CSS.',
-        });
-      }
-      next.renderState = deriveRenderState(next);
-      break;
-    case 'variant_mounted': {
-      const variant = Number(event.variant);
-      if (!Number.isInteger(variant) || variant < 1) {
-        next.diagnostics.push({ error: 'malformed_mount_ack', type: event.type, variant: event.variant ?? null });
-        break;
-      }
-      if (!next.mountedVariants.includes(variant)) {
-        next.mountedVariants = [...next.mountedVariants, variant].sort((a, b) => a - b);
-      }
-      next.renderState = deriveRenderState(next);
-      break;
-    }
-    case 'variant_mount_failed': {
-      const variant = Number(event.variant);
-      if (!Number.isInteger(variant) || variant < 1) {
-        next.diagnostics.push({ error: 'malformed_mount_ack', type: event.type, variant: event.variant ?? null });
-        break;
-      }
-      next.mountFailures = [
-        ...next.mountFailures,
-        {
-          variant,
-          url: typeof event.url === 'string' ? event.url : null,
-          error: typeof event.error === 'string' ? event.error : null,
-          at: event.at ?? (Date.parse(entry.ts || '') || Date.now()),
-        },
-      ].slice(-MOUNT_FAILURE_HISTORY);
-      next.renderState = deriveRenderState(next);
-      // The failure needs an agent reply, so it must survive a helper
-      // restart the same way a generate does. Never clobber a still-pending
-      // generate: a progressive publish can fail an early mount while the
-      // generate event itself is still leased.
-      if (!next.pendingEvent) {
-        next.pendingEvent = toPendingEvent(event);
-      }
-      break;
-    }
-    case 'checkpoint':
-      if (next.generationCanceled || GENERATION_FENCED_PHASES.has(next.phase)) {
-        next.diagnostics.push({ error: 'checkpoint_after_terminal_ignored', phase: event.phase ?? null, revision: event.revision ?? null });
-        break;
-      }
-      {
-        const revisionDomain = event.revisionDomain === 'publication'
-          || (event.reason === 'variants_progress' && !event.owner)
-          ? 'publication'
-          : 'browser';
-        const revisionField = revisionDomain === 'publication'
-          ? 'publicationCheckpointRevision'
-          : 'browserCheckpointRevision';
-        const currentRevision = next[revisionField]
-          ?? (revisionDomain === 'browser' ? next.checkpointRevision : 0)
-          ?? 0;
-        if ((event.revision ?? 0) >= currentRevision) {
-          next.phase = event.phase ?? next.phase;
-          next[revisionField] = event.revision ?? currentRevision;
-          if (revisionDomain === 'browser') {
-            next.checkpointRevision = event.revision ?? next.checkpointRevision;
-            next.activeOwner = event.owner ?? next.activeOwner;
-          }
-          next.arrivedVariants = event.arrivedVariants ?? next.arrivedVariants;
-          if (revisionDomain === 'browser') next.visibleVariant = event.visibleVariant ?? next.visibleVariant;
-          next.sourceFile = event.sourceFile ?? next.sourceFile;
-          next.previewFile = event.previewFile ?? next.previewFile;
-          next.previewMode = event.previewMode ?? next.previewMode;
-          if (revisionDomain === 'browser' && event.paramValues) next.paramValues = { ...event.paramValues };
-        } else {
-          next.diagnostics.push({ error: 'stale_checkpoint_ignored', revision: event.revision, revisionDomain });
-        }
-      }
-      break;
-    case 'accept':
-    case 'accept_intent':
-      next.phase = 'accept_requested';
-      next.generationCanceled = true;
-      next.generationCanceledAt = event.at ?? (Date.parse(entry.ts || '') || Date.now());
-      next.cancelReason = 'accept';
-      next.visibleVariant = Number(event.variantId ?? next.visibleVariant);
-      if (event.paramValues) next.paramValues = { ...event.paramValues };
-      next.pendingEventSeq = entry.seq ?? next.pendingEventSeq;
-      next.pendingEvent = toPendingEvent(event);
-      break;
-    case 'manual_edit_apply':
-      next.phase = 'manual_edit_apply_requested';
-      next.pageUrl = event.pageUrl ?? next.pageUrl;
-      next.pendingEventSeq = entry.seq ?? next.pendingEventSeq;
-      next.pendingEvent = toPendingEvent(event);
-      break;
-    case 'steer':
-      next.phase = 'steer_requested';
-      next.pageUrl = event.pageUrl ?? next.pageUrl;
-      next.pendingEventSeq = entry.seq ?? next.pendingEventSeq;
-      next.pendingEvent = toPendingEvent(event);
-      break;
-    case 'carbonize_cleanup':
-      next.phase = 'carbonize_cleanup_requested';
-      next.sourceFile = event.file ?? next.sourceFile;
-      next.pendingEventSeq = entry.seq ?? next.pendingEventSeq;
-      next.pendingEvent = toPendingEvent(event);
-      break;
-    case 'steer_done':
-      next.phase = 'steer_done';
-      next.sourceFile = event.sourceFile ?? event.file ?? next.sourceFile;
-      next.previewFile = event.previewFile ?? next.previewFile;
-      next.previewMode = event.previewMode ?? next.previewMode;
-      next.message = event.message ?? next.message;
-      next.pendingEventSeq = null;
-      next.pendingEvent = null;
-      break;
-    case 'discard':
-      next.phase = 'discard_requested';
-      next.generationCanceled = true;
-      next.generationCanceledAt = event.at ?? (Date.parse(entry.ts || '') || Date.now());
-      next.cancelReason = 'discard';
-      next.pendingEventSeq = entry.seq ?? next.pendingEventSeq;
-      next.pendingEvent = toPendingEvent(event);
-      break;
-    case 'discarded':
-      next.phase = 'discarded';
-      next.pendingEventSeq = null;
-      next.pendingEvent = null;
-      break;
-    case 'complete':
-      next.phase = 'completed';
-      next.sourceFile = event.sourceFile ?? event.file ?? next.sourceFile;
-      next.previewFile = event.previewFile ?? next.previewFile;
-      next.previewMode = event.previewMode ?? next.previewMode;
-      next.pendingEventSeq = null;
-      next.pendingEvent = null;
-      break;
-    case 'agent_error':
-      if (next.generationCanceled && event.sourceEventType === 'generate') {
-        next.diagnostics.push({ error: 'late_generation_event_ignored', type: event.type, phase: next.phase });
-        break;
-      }
-      next.phase = 'agent_error';
-      next.pendingEventSeq = null;
-      next.pendingEvent = null;
-      next.diagnostics.push({ error: 'agent_error', message: event.message || 'unknown agent error' });
-      break;
-    default:
-      next.diagnostics.push({ error: 'unknown_event_type', type: event.type });
-      break;
-  }
-  return next;
 }
+
+
+function applyGenerateEvent(next, event, entry) {
+  next.phase = 'generate_requested';
+  next.pageUrl = event.pageUrl ?? next.pageUrl;
+  next.expectedVariants = event.count ?? next.expectedVariants;
+  next.pendingEventSeq = entry.seq ?? next.pendingEventSeq;
+  next.pendingEvent = toPendingEvent(event);
+  next.variantPlan = null;
+  next.mountedVariants = [];
+  next.mountFailures = [];
+  next.renderState = null;
+  if (event.screenshotPath) upsertArtifact(next.annotationArtifacts, { type: 'screenshot', path: event.screenshotPath });
+}
+
+function applyVariantPlanEvent(next, event) {
+  if (!next.generationCanceled && !GENERATION_FENCED_PHASES.has(next.phase)) {
+    next.variantPlan = event.plan ?? next.variantPlan;
+  }
+}
+
+function applyDetectorWaiversEvent(next, event) {
+  if (!next.generationCanceled && !GENERATION_FENCED_PHASES.has(next.phase)) {
+    next.detectorWaivers = [
+      ...(next.detectorWaivers || []),
+      ...(Array.isArray(event.waivers) ? event.waivers : []),
+    ];
+  }
+}
+
+function applyAgentPhaseEvent(next, event, entry) {
+  next.generationPhase = event.phase ?? next.generationPhase;
+  if (event.phase) {
+    next.generationTimings[event.phase] = {
+      at: event.at ?? (Date.parse(entry.ts || '') || null),
+      durationMs: event.durationMs ?? null,
+    };
+  }
+}
+
+function applyVariantsReadyEvent(next, event, entry) {
+  if (isLateGenerationEvent(next, event)) {
+    next.diagnostics.push({
+      error: 'late_generation_event_ignored',
+      type: event.type,
+      phase: next.phase,
+    });
+    return;
+  }
+  applyVariantsReadyValues(next, event, entry);
+  if (event.carbonize === true) addCarbonizeDiagnostic(next, event);
+  next.renderState = deriveRenderState(next);
+}
+
+function applyVariantsReadyValues(next, event, entry) {
+  next.phase = event.carbonize === true ? 'carbonize_required' : 'variants_ready';
+  next.generationCompletedAt = getGenerationCompletedAt(event, entry);
+  applyVariantsReadyFiles(next, event);
+  next.arrivedVariants = getArrivedVariants(next, event);
+  next.pendingEventSeq = null;
+  next.pendingEvent = null;
+}
+
+function getGenerationCompletedAt(event, entry) {
+  return event.at ?? (Date.parse(entry.ts || '') || Date.now());
+}
+
+function applyVariantsReadyFiles(next, event) {
+  next.sourceFile = event.sourceFile ?? event.file ?? next.sourceFile;
+  next.previewFile = event.previewFile ?? next.previewFile;
+  next.previewMode = event.previewMode ?? next.previewMode;
+}
+
+function getArrivedVariants(next, event) {
+  return event.arrivedVariants ?? (next.expectedVariants || next.arrivedVariants || 0);
+}
+
+
+
+function isLateGenerationEvent(next, event) {
+  return (next.generationCanceled || GENERATION_FENCED_PHASES.has(next.phase))
+    && !(event.type === 'agent_done' && event.carbonize === true && next.phase === 'accept_requested');
+}
+
+function addCarbonizeDiagnostic(next, event) {
+  next.diagnostics.push({
+    error: 'carbonize_cleanup_required',
+    file: event.file || null,
+    message: 'Accepted variant still has carbonize markers that must be folded into source CSS.',
+  });
+}
+
+function applyVariantMountedEvent(next, event) {
+  const variant = Number(event.variant);
+  if (!Number.isInteger(variant) || variant < 1) {
+    addMalformedMountDiagnostic(next, event);
+    return;
+  }
+  if (!next.mountedVariants.includes(variant)) {
+    next.mountedVariants = [...next.mountedVariants, variant].sort((a, b) => a - b);
+  }
+  next.renderState = deriveRenderState(next);
+}
+
+function applyVariantMountFailedEvent(next, event, entry) {
+  const variant = Number(event.variant);
+  if (!Number.isInteger(variant) || variant < 1) {
+    addMalformedMountDiagnostic(next, event);
+    return;
+  }
+  next.mountFailures = [
+    ...next.mountFailures,
+    {
+      variant,
+      url: typeof event.url === 'string' ? event.url : null,
+      error: typeof event.error === 'string' ? event.error : null,
+      at: event.at ?? (Date.parse(entry.ts || '') || Date.now()),
+    },
+  ].slice(-MOUNT_FAILURE_HISTORY);
+  next.renderState = deriveRenderState(next);
+  if (!next.pendingEvent) next.pendingEvent = toPendingEvent(event);
+}
+
+function addMalformedMountDiagnostic(next, event) {
+  next.diagnostics.push({ error: 'malformed_mount_ack', type: event.type, variant: event.variant ?? null });
+}
+
+function applyCheckpointEvent(next, event) {
+  if (isCheckpointTerminal(next)) {
+    next.diagnostics.push({ error: 'checkpoint_after_terminal_ignored', phase: event.phase ?? null, revision: event.revision ?? null });
+    return;
+  }
+  const checkpoint = getCheckpointState(next, event);
+  if (isCurrentCheckpoint(event, checkpoint.currentRevision)) {
+    applyFreshCheckpoint(next, event, checkpoint.revisionDomain, checkpoint.revisionField, checkpoint.currentRevision);
+  } else {
+    next.diagnostics.push({ error: 'stale_checkpoint_ignored', revision: event.revision, revisionDomain: checkpoint.revisionDomain });
+  }
+}
+
+function isCheckpointTerminal(next) {
+  return next.generationCanceled || GENERATION_FENCED_PHASES.has(next.phase);
+}
+
+function getCheckpointState(next, event) {
+  const revisionDomain = getCheckpointRevisionDomain(event);
+  const revisionField = revisionDomain === 'publication'
+    ? 'publicationCheckpointRevision'
+    : 'browserCheckpointRevision';
+  const currentRevision = next[revisionField]
+    ?? (revisionDomain === 'browser' ? next.checkpointRevision : 0)
+    ?? 0;
+  return { revisionDomain, revisionField, currentRevision };
+}
+
+function isCurrentCheckpoint(event, currentRevision) {
+  return (event.revision ?? 0) >= currentRevision;
+}
+
+
+function getCheckpointRevisionDomain(event) {
+  return event.revisionDomain === 'publication'
+    || (event.reason === 'variants_progress' && !event.owner)
+    ? 'publication'
+    : 'browser';
+}
+
+function applyFreshCheckpoint(next, event, revisionDomain, revisionField, currentRevision) {
+  next.phase = event.phase ?? next.phase;
+  next[revisionField] = event.revision ?? currentRevision;
+  if (revisionDomain === 'browser') applyBrowserCheckpointValues(next, event);
+  next.arrivedVariants = event.arrivedVariants ?? next.arrivedVariants;
+  next.sourceFile = event.sourceFile ?? next.sourceFile;
+  next.previewFile = event.previewFile ?? next.previewFile;
+  next.previewMode = event.previewMode ?? next.previewMode;
+}
+
+function applyBrowserCheckpointValues(next, event) {
+  next.checkpointRevision = event.revision ?? next.checkpointRevision;
+  next.activeOwner = event.owner ?? next.activeOwner;
+  next.visibleVariant = event.visibleVariant ?? next.visibleVariant;
+  if (event.paramValues) next.paramValues = { ...event.paramValues };
+}
+
+function applyAcceptEvent(next, event, entry) {
+  next.phase = 'accept_requested';
+  next.generationCanceled = true;
+  next.generationCanceledAt = event.at ?? (Date.parse(entry.ts || '') || Date.now());
+  next.cancelReason = 'accept';
+  next.visibleVariant = Number(event.variantId ?? next.visibleVariant);
+  if (event.paramValues) next.paramValues = { ...event.paramValues };
+  next.pendingEventSeq = entry.seq ?? next.pendingEventSeq;
+  next.pendingEvent = toPendingEvent(event);
+}
+
+function applyManualEditApplyEvent(next, event, entry) {
+  next.phase = 'manual_edit_apply_requested';
+  next.pageUrl = event.pageUrl ?? next.pageUrl;
+  next.pendingEventSeq = entry.seq ?? next.pendingEventSeq;
+  next.pendingEvent = toPendingEvent(event);
+}
+
+function applySteerEvent(next, event, entry) {
+  next.phase = 'steer_requested';
+  next.pageUrl = event.pageUrl ?? next.pageUrl;
+  next.pendingEventSeq = entry.seq ?? next.pendingEventSeq;
+  next.pendingEvent = toPendingEvent(event);
+}
+
+function applyCarbonizeCleanupEvent(next, event, entry) {
+  next.phase = 'carbonize_cleanup_requested';
+  next.sourceFile = event.file ?? next.sourceFile;
+  next.pendingEventSeq = entry.seq ?? next.pendingEventSeq;
+  next.pendingEvent = toPendingEvent(event);
+}
+
+function applySteerDoneEvent(next, event) {
+  next.phase = 'steer_done';
+  next.sourceFile = event.sourceFile ?? event.file ?? next.sourceFile;
+  next.previewFile = event.previewFile ?? next.previewFile;
+  next.previewMode = event.previewMode ?? next.previewMode;
+  next.message = event.message ?? next.message;
+  next.pendingEventSeq = null;
+  next.pendingEvent = null;
+}
+
+function applyDiscardEvent(next, event, entry) {
+  next.phase = 'discard_requested';
+  next.generationCanceled = true;
+  next.generationCanceledAt = event.at ?? (Date.parse(entry.ts || '') || Date.now());
+  next.cancelReason = 'discard';
+  next.pendingEventSeq = entry.seq ?? next.pendingEventSeq;
+  next.pendingEvent = toPendingEvent(event);
+}
+
+function applyDiscardedEvent(next) {
+  next.phase = 'discarded';
+  next.pendingEventSeq = null;
+  next.pendingEvent = null;
+}
+
+function applyCompleteEvent(next, event) {
+  next.phase = 'completed';
+  next.sourceFile = event.sourceFile ?? event.file ?? next.sourceFile;
+  next.previewFile = event.previewFile ?? next.previewFile;
+  next.previewMode = event.previewMode ?? next.previewMode;
+  next.pendingEventSeq = null;
+  next.pendingEvent = null;
+}
+
+function applyAgentErrorEvent(next, event) {
+  if (next.generationCanceled && event.sourceEventType === 'generate') {
+    next.diagnostics.push({ error: 'late_generation_event_ignored', type: event.type, phase: next.phase });
+    return;
+  }
+  next.phase = 'agent_error';
+  next.pendingEventSeq = null;
+  next.pendingEvent = null;
+  next.diagnostics.push({ error: 'agent_error', message: event.message || 'unknown agent error' });
+}
+
+function applyUnknownEvent(next, event) {
+  next.diagnostics.push({ error: 'unknown_event_type', type: event.type });
+}
+
 
 function toPendingEvent(event) {
   const pending = { ...event };
