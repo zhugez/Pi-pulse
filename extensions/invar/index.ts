@@ -365,6 +365,27 @@ export default function invar(pi: ExtensionAPI) {
     },
   });
 
+  const reportError = (ctx: ExtensionContext, error: unknown) => {
+    try {
+      status(ctx, 'error');
+      if (ctx.hasUI) ctx.ui.notify(String(error), 'error');
+    } catch {
+      // The session was replaced while the offer was open.
+    }
+  };
+  const offerSetup = async (ctx: ExtensionContext, disabled: string) => {
+    if (
+      !(await ctx.ui.confirm(
+        'Enable Invar for this project?',
+        'Review commands and captured behavior before enabling automatic verification. Declining disables this prompt for this project.',
+      ))
+    ) {
+      await atomic(disabled, 'disabled\n');
+      return;
+    }
+    await setup(ctx);
+  };
+
   pi.on('session_start', async (_event, ctx) => {
     try {
       const root = await realpath(ctx.cwd);
@@ -384,19 +405,14 @@ export default function invar(pi: ExtensionAPI) {
         if (absent(error)) return;
         throw error;
       }
-      if (
-        !(await ctx.ui.confirm(
-          'Enable Invar for this project?',
-          'Review commands and captured behavior before enabling automatic verification. Declining disables this prompt for this project.',
-        ))
-      ) {
-        await atomic(disabled, 'disabled\n');
+      // RPC mode reads stdin only after session_start handlers finish, so an awaited dialog never gets its answer.
+      if (ctx.mode === 'rpc') {
+        void offerSetup(ctx, disabled).catch(error => reportError(ctx, error));
         return;
       }
-      await setup(ctx);
+      await offerSetup(ctx, disabled);
     } catch (error) {
-      status(ctx, 'error');
-      if (ctx.hasUI) ctx.ui.notify(String(error), 'error');
+      reportError(ctx, error);
     }
   });
   pi.on('before_agent_start', async (event, ctx) => {

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Invar: in RPC mode, offer setup without blocking startup. Pi reads RPC input only after `session_start` handlers finish, so the awaited dialog left RPC clients without responses.
 - Remove the WorkBuddy and Alpakyros Pool providers, their `/workbuddy` command and the Alpakyros usage entry.
 - Use Bun instead of pnpm for installs, scripts and CI (`bun install`, `bun run check`). Tests and Pi still run on Node.
 - Add subdirectory context: reading a file below the working directory appends the `AGENTS.md` or `CLAUDE.md` files of the directories in between, once per context. `PI_SUBDIR_CONTEXT=0` turns it off.

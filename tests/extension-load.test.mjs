@@ -70,6 +70,32 @@ test('Invar loads through Pi without local SDK dependencies or an installed Inva
   }
 });
 
+test('Invar setup offer does not block RPC startup', () => {
+  const agentDir = mkdtempSync(join(tmpdir(), 'pi-pulse-invar-rpc-'));
+  try {
+    const project = join(agentDir, 'project');
+    mkdirSync(project);
+    const binary = join(agentDir, 'invar-bin');
+    writeFileSync(binary, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+    writeFileSync(join(agentDir, 'settings.json'), JSON.stringify({ defaultProjectTrust: 'always' }));
+    const extension = join(agentDir, 'invar.ts');
+    cpSync(new URL('../extensions/invar/index.ts', import.meta.url), extension);
+    const result = spawnSync(process.env.PI_BIN ?? 'pi', ['--offline', '--mode', 'rpc', '--no-session', '-ne', '-e', extension, '--no-skills'], {
+      cwd: project,
+      env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_AGENT_DIR: agentDir, PI_OFFLINE: '1', INVAR_BIN: binary, PI_INVAR_AUTO_SETUP: '' },
+      input: '{"id":"startup","type":"get_commands"}\n',
+      encoding: 'utf8',
+      timeout: 15_000,
+    });
+    // Pi reads RPC stdin only after session_start handlers finish; an awaited dialog there never gets its answer.
+    assert.ifError(result.error);
+    assert.match(result.stdout, /"method":"confirm"[^\n]*Enable Invar/);
+    assert.match(result.stdout, /"id":"startup","type":"response","command":"get_commands","success":true/);
+  } finally {
+    rmSync(agentDir, { recursive: true, force: true });
+  }
+});
+
 test('Antigravity Pool respects native logout and migrates only on command', () => {
   const home = mkdtempSync(join(tmpdir(), 'pi-pulse-antigravity-upgrade-'));
   try {
