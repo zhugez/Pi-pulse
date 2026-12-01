@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { createAssistantMessageEventStream, getCurrentTools, normalizeContext } from '@earendil-works/pi-ai';
 import { convertToLlm } from '@earendil-works/pi-coding-agent';
@@ -53,7 +55,7 @@ const observed: Any[] = [
 ];
 const mainReply = assistant([{ type: 'text', text: 'working on it' }]);
 
-function harness(replies: Any[]) {
+function harness(replies: Any[], extraTools: Any[] = []) {
   const handlers = new Map<string, Any[]>();
   const commands = new Map<string, Any>();
   const tools = new Map<string, Any>();
@@ -71,7 +73,7 @@ function harness(replies: Any[]) {
     registerTool: (tool: Any) => tools.set(tool.name, tool),
     registerCommand: (name: string, options: Any) => commands.set(name, options),
     getThinkingLevel: () => 'off',
-    getAllTools: () => [],
+    getAllTools: () => extraTools,
     sendUserMessage: (...args: Any[]) => sent.push(args),
   };
   const ctx: Any = {
@@ -126,8 +128,9 @@ function harness(replies: Any[]) {
         execute: (id: string, params: Any, signal: Any) => bridge.execute(id, params, signal, undefined, toolCtx),
       },
       codemode,
+      ...extraTools,
     ],
-    getExposure: (name: string) => (name === BRIDGE || name === 'codemode' ? 'model-only' : 'direct'),
+    getExposure: (name: string) => (name === BRIDGE || name === 'codemode' || extraTools.some((tool) => tool.name === name) ? 'model-only' : 'direct'),
   });
   const ask = async (args: string) => {
     const before = notes.length;
@@ -137,6 +140,59 @@ function harness(replies: Any[]) {
   };
   return { emit, commands, sent, notes, requests, executed, codemodeIds, ctx, ask };
 }
+
+test('btw: direct tools honor read-only annotations', async () => {
+  for (const hint of [true, false, undefined]) {
+    let calls = 0;
+    const tool = {
+      name: 'inspect',
+      annotations: { readOnlyHint: hint },
+      execute: async () => { calls++; return { content: [{ type: 'text', text: 'inspected' }], details: undefined }; },
+    };
+    const h = harness([
+      assistant([{ type: 'toolCall', id: 'i1', name: 'inspect', arguments: {} }], 'toolUse'),
+      assistant([{ type: 'text', text: 'done' }]),
+    ], [tool]);
+    const messages = structuredClone(observed);
+    messages[0].toolsAdded.push({ name: 'inspect', description: 'Inspect', parameters: { type: 'object', properties: {} } });
+    await h.emit('context_with_system', { messages }, h.ctx);
+    await h.ask('-r inspect');
+    assert.equal(calls, hint === true ? 1 : 0);
+    const result = h.requests[1].context.messages.at(-1);
+    if (hint === true) assert.equal(result.content[0].text, 'inspected');
+    else assert.match(result.content[0].text, /read-only/);
+  }
+});
+
+test('btw: symlink aliases share overlap confirmation in both directions', async () => {
+  const dir = mkdtempSync(join(process.cwd(), '.btw-test-'));
+  try {
+    const target = join(dir, 'target.ts');
+    const alias = join(dir, 'alias.ts');
+    writeFileSync(target, 'original');
+    symlinkSync(target, alias);
+    for (const [main, side] of [[target, alias], [alias, target]]) {
+      for (const name of ['write', 'edit']) {
+        const h = harness([
+          assistant([{ type: 'toolCall', id: 'w1', name, arguments: { path: side } }], 'toolUse'),
+          assistant([{ type: 'text', text: 'done' }]),
+        ]);
+        const messages = structuredClone(observed);
+        messages[0].toolsAdded.push({ name: 'edit', description: 'Edit', parameters: schema });
+        await h.emit('context_with_system', { messages }, h.ctx);
+        await h.emit('tool_result', { toolName: name, input: { path: main }, isError: false }, h.ctx);
+        let confirmations = 0;
+        h.ctx.hasUI = true;
+        h.ctx.ui.confirm = async () => { confirmations++; return false; };
+        await h.ask('change file');
+        assert.equal(confirmations, 1);
+        assert.equal(h.requests[1].context.messages.at(-1).isError, true);
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('btw: codemode runs with nested read-only checks and no opaque overlap tracking', async () => {
   for (const readonly of [true, false]) {

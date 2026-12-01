@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import {
@@ -89,8 +90,15 @@ function promptFor(question: string, readonly: boolean, first: boolean): UserMes
 const transcript = (messages: readonly AgentMessage[]) => messages.flatMap(shown).join('\n\n');
 const settled = (message: AgentMessage) =>
   message.role !== 'assistant' || (message.stopReason !== 'error' && message.stopReason !== 'aborted');
-const filePath = (cwd: string, value: unknown) =>
-  typeof value === 'string' && value ? resolve(cwd, value) : undefined;
+const filePath = (cwd: string, value: unknown) => {
+  if (typeof value !== 'string' || !value) return undefined;
+  const path = resolve(cwd, value);
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+};
 const isSide = (event: { parentToolCallId?: string }) => event.parentToolCallId?.startsWith(SCOPE) === true;
 const failure = (text: string): AgentToolResult<unknown> => ({
   content: [{ type: 'text', text }],
@@ -149,7 +157,8 @@ class SideChat {
   // with an id under SCOPE, so every call they make reaches the tool_call hook as a side call.
   async runDirect(...[name, args, signal, onUpdate]: Parameters<ToolRunner>) {
     const tool = this.loadout?.registered.find((candidate) => candidate.name === name);
-    const reason = refusal(name, this.run?.readonly ?? true);
+    const info = this.pi.getAllTools().find((candidate) => candidate.name === name);
+    const reason = refusal(name, this.run?.readonly ?? true, info?.annotations?.readOnlyHint);
     if (!tool || reason) return failure(reason ?? `${name} is not available to /btw.`);
     return tool.execute(`${SCOPE}/${++this.calls}`, args as never, signal, onUpdate) as Promise<
       AgentToolResult<unknown>
