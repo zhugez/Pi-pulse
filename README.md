@@ -6,7 +6,7 @@
 
 An evolving workshop for building sharp, lightweight extensions for the [Pi Coding Agent](https://pi.dev). Each extension is designed to solve one workflow problem well while remaining easy to inspect, test, and install.
 
-The collection currently includes two observability extensions, integrated model providers, and a coding-discipline mode:
+The collection combines Pi extensions, model providers, and workflow skills:
 
 - **Traceveil (`/traceveil`)** — inspect the current saved Pi branch for repeated tool failures, possible loops and repeated reads. Runs locally when requested.
 - **Loop guard** — blocks byte-identical tool calls before they grind, with an actionable reason instead of a silent repeat.
@@ -26,6 +26,8 @@ The collection currently includes two observability extensions, integrated model
 - **ExoMind Second Brain** — persistent long-term memory runtime with hybrid graph recall, typed relations, and auto-capture across sessions.
 - **Gemini Web provider** — native zero-bridge access to Gemini Web with cookie rotation, slot routing, dynamic model discovery, and prompt-based tool calling.
 - **Ponytail mode** — "lazy senior dev" instructions that steer the agent toward the smallest working change, plus review/audit skills, via [`ponytail`](https://github.com/DietrichGebert/ponytail).
+- **Impeccable** — `/skill:impeccable` reviews and improves UI/UX for web and native apps.
+- **Muse** — a user-invoked workflow router that selects the smallest relevant design skill, adds evidence-first review/treatment discipline, and runs bounded verification.
 - **Stella** — `/skill:stella` rewrites ambiguous technical English using ASD-STE100-inspired rules, with a bundled linter for structural checks.
 - **witr** — `/skill:witr` looks up local processes and occupied ports. It reports the user of the process witr selects and traces what started that process. Requires Bash, `jq`, and the [witr CLI](https://github.com/pranshuparmar/witr#2-installation) on `PATH`.
 - **Goal** — `/goal` conversational goal planning with tasks, subtasks, persistent progress, and an independent completion auditor.
