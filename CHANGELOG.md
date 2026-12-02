@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [2.1.0] - 2026-12-03
+
 ### Added
 
 - Add `/razor [path]`: the `/pnt-opt` audit followed by a `be-delusional` radical-subtraction prompt, in one turn.
