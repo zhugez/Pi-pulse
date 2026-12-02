@@ -110,7 +110,7 @@ test('ponytail: /pnt-opt hands the snapshot to the audit and keeps the path arg 
       sendUserMessage: (text: string) => sent.push(text),
     } as any);
 
-    await commands.get('pnt-opt').handler('extensions/', { isIdle: () => true, cwd: '/tmp' });
+    await commands.get('pnt-opt').handler('extensions/', { isIdle: () => true, cwd: '/tmp', ui: { notify() {} } });
 
     assert.equal(sent.length, 1);
     assert.match(sent[0]!, /^\/skill:ponytail-audit extensions\/\n\n## Gate snapshot/);
@@ -120,7 +120,7 @@ test('ponytail: /pnt-opt hands the snapshot to the audit and keeps the path arg 
 
 // --- /razor: audit, then be-delusional, in one message ---
 
-test('ponytail: /razor sends the path, the snapshot and the be-delusional skill as one message', async () => {
+test('ponytail: /razor sends one message; a path gets the snapshot, a task skips crapper', async () => {
   await withFakeCrapper(async () => {
     const commands = new Map<string, any>();
     const sent: string[] = [];
@@ -133,7 +133,7 @@ test('ponytail: /razor sends the path, the snapshot and the be-delusional skill 
       getCommands: () => skills,
       sendUserMessage: (text: string) => sent.push(text),
     } as any);
-    const ctx = { isIdle: () => true, cwd: '/tmp', ui: { notify: (text: string) => notices.push(text) } };
+    const ctx = { isIdle: () => true, cwd: process.cwd(), ui: { notify: (text: string) => notices.push(text) } };
 
     await commands.get('razor').handler('extensions/', ctx);
 
@@ -143,11 +143,21 @@ test('ponytail: /razor sends the path, the snapshot and the be-delusional skill 
     assert.match(sent[0]!, /<skill name="be-delusional" location="skills\/be-delusional\/SKILL\.md">\n# Be delusional/);
     assert.match(sent[0]!, /The hard invariant[^]*<\/skill>$/);
     assert.doesNotMatch(sent[0]!, /^name: be-delusional/m);
+    assert.match(notices[0]!, /crapper is measuring complexity/);
+
+    // Free text is a task. Handing it to crapper scanned the whole cwd and blocked the command.
+    await commands.get('razor').handler('giúp t xử lý lyngocvu.tech', ctx);
+
+    assert.equal(sent.length, 2);
+    assert.match(sent[1]!, /^\/skill:ponytail-audit ## Razor[^]*\nThe user's task: giúp t xử lý lyngocvu\.tech\n/);
+    assert.match(sent[1]!, /<skill name="be-delusional"/);
+    assert.doesNotMatch(sent[1]!, /## Gate snapshot/);
+    assert.equal(notices.length, 1);
 
     skills = [];
     await commands.get('razor').handler('', ctx);
 
-    assert.equal(sent.length, 1);
-    assert.match(notices[0]!, /be-delusional skill/);
+    assert.equal(sent.length, 2);
+    assert.match(notices[1]!, /be-delusional skill/);
   });
 });
