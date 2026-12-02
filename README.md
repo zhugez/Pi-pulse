@@ -354,12 +354,15 @@ See the [Gemini Web Provider Reference](extensions/gemini-web/README.md) for com
 /ponytail-review
 /ponytail-audit
 /pnt-opt
+/razor
 /ponytail-gain
 /ponytail-debt
 /ponytail-help
 ```
 
 `/pnt-opt` is not a plain alias: before running the audit it takes a `crapper --no-coverage` snapshot of the scope and hands the audit the worst five functions by cyclomatic complexity, so "this is too complex" starts from a number instead of an opinion. Without `crapper` on `PATH` (or `PI_CRAPPER`), the command behaves exactly as before. The snapshot costs ~1.5 s on this repo's `extensions/`.
+
+`/razor [path]` runs the same audit and snapshot, then applies the `be-delusional` skill to the findings in the same turn. The agent reports the audit, writes one radical-subtraction prompt with a baseline, a hard invariant and a proof bar, then stops for approval. It changes no code. `/pnt-opt` and `/skill:be-delusional` still work on their own.
 
 The persisted default mode is stored in `~/.config/ponytail/config.json` (or `$XDG_CONFIG_HOME/ponytail/`).
 

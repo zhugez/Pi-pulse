@@ -117,3 +117,37 @@ test('ponytail: /pnt-opt hands the snapshot to the audit and keeps the path arg 
     assert.match(sent[0]!, /CC=14 worst/);
   });
 });
+
+// --- /razor: audit, then be-delusional, in one message ---
+
+test('ponytail: /razor sends the path, the snapshot and the be-delusional skill as one message', async () => {
+  await withFakeCrapper(async () => {
+    const commands = new Map<string, any>();
+    const sent: string[] = [];
+    const notices: string[] = [];
+    let skills = [{ name: 'skill:be-delusional', sourceInfo: { path: 'skills/be-delusional/SKILL.md' } }];
+    registerPonytail({
+      registerCommand: (name: string, def: any) => commands.set(name, def),
+      on: () => {},
+      appendEntry: () => {},
+      getCommands: () => skills,
+      sendUserMessage: (text: string) => sent.push(text),
+    } as any);
+    const ctx = { isIdle: () => true, cwd: '/tmp', ui: { notify: (text: string) => notices.push(text) } };
+
+    await commands.get('razor').handler('extensions/', ctx);
+
+    assert.equal(sent.length, 1);
+    assert.match(sent[0]!, /^\/skill:ponytail-audit extensions\/\n\n## Gate snapshot[^]*\n\n## Razor/);
+    assert.match(sent[0]!, /cut what the audit found in extensions\/\./);
+    assert.match(sent[0]!, /<skill name="be-delusional" location="skills\/be-delusional\/SKILL\.md">\n# Be delusional/);
+    assert.match(sent[0]!, /The hard invariant[^]*<\/skill>$/);
+    assert.doesNotMatch(sent[0]!, /^name: be-delusional/m);
+
+    skills = [];
+    await commands.get('razor').handler('', ctx);
+
+    assert.equal(sent.length, 1);
+    assert.match(notices[0]!, /be-delusional skill/);
+  });
+});
