@@ -71,34 +71,26 @@ export function buildRazorBrief(pi: Pick<ExtensionAPI, 'getCommands'>, scope: st
   ].join('\n');
 }
 
-export function sendPonytailSkill(
-  pi: Pick<ExtensionAPI, 'sendUserMessage'>,
-  skillName: string,
-  args: string,
-  ctx?: ExtensionCommandContext,
-): void {
-  const normalized = String(args || '').trim();
-  const message = normalized ? `${skillName} ${normalized}` : skillName;
-
-  if (ctx?.isIdle?.() === false) {
-    pi.sendUserMessage(message, { deliverAs: 'followUp', expandPromptTemplates: true });
-    ctx?.ui?.notify?.(`${skillName} queued as follow-up.`, 'info');
-    return;
-  }
-
-  pi.sendUserMessage(message, { expandPromptTemplates: true });
-}
-
 export default function registerPonytail(pi: ExtensionAPI): void {
   ponytailExtension(pi);
 
+  const audit = async (args: string, ctx: ExtensionCommandContext, brief?: string): Promise<void> => {
+    const snapshot = await buildGateSnapshot(ctx.cwd, args);
+    const message = ['/skill:ponytail-audit', [args.trim(), snapshot, brief].filter(Boolean).join('\n\n')]
+      .filter(Boolean)
+      .join(' ');
+
+    if (ctx.isIdle()) {
+      pi.sendUserMessage(message, { expandPromptTemplates: true });
+      return;
+    }
+    pi.sendUserMessage(message, { deliverAs: 'followUp', expandPromptTemplates: true });
+    ctx.ui.notify('/skill:ponytail-audit queued as follow-up.', 'info');
+  };
+
   pi.registerCommand('pnt-opt', {
     description: 'Run /skill:ponytail-audit (whole-repo over-engineering audit) with a crapper complexity snapshot',
-    handler: async (args: string, ctx: ExtensionCommandContext): Promise<void> => {
-      const snapshot = await buildGateSnapshot(ctx.cwd, args);
-      const scoped = snapshot ? `${args}\n\n${snapshot}` : args;
-      sendPonytailSkill(pi, '/skill:ponytail-audit', scoped, ctx);
-    },
+    handler: (args: string, ctx: ExtensionCommandContext): Promise<void> => audit(args, ctx),
   });
 
   pi.registerCommand('razor', {
@@ -109,8 +101,7 @@ export default function registerPonytail(pi: ExtensionAPI): void {
         ctx.ui.notify('/razor needs the be-delusional skill, and that skill is not loaded.', 'error');
         return;
       }
-      const snapshot = await buildGateSnapshot(ctx.cwd, args);
-      sendPonytailSkill(pi, '/skill:ponytail-audit', [args.trim(), snapshot, brief].filter(Boolean).join('\n\n'), ctx);
+      await audit(args, ctx, brief);
     },
   });
 }
