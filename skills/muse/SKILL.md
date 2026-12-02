@@ -25,6 +25,7 @@ Choose the smallest route that covers the work. Routes compose when one request 
 | Live website, local UI, screenshot, responsive check, or browser interaction | agent-browser when the installed skill is available. Use it for both local UI testing and live-site inspection. Follow its snapshot-and-act loop. |
 | New visual asset requested by the user | Use generate_image only for the requested asset. Keep the output in the project path and record how the implementation uses it. |
 | Browser-extension UI or Chrome API work | Add chrome-extensions only when the request touches extension APIs, manifests, or extension behavior. Keep impeccable for the visual layer. |
+| Review, audit, critique, unslop, generic/template-looking UI, native-fit concerns, treatment, or follow-up | Read reference/evidence-first-review.md, then add impeccable and the browser or platform skill required by the scope. This overlay adds evidence and treatment discipline; it does not replace the specialist. |
 | A named design skill or a domain-specific workflow | Load that named skill's actual SKILL.md and let it own its domain. Do not load every design skill as a precaution. |
 
 If the request is backend-only, documentation-only, or unrelated to UI, stop the Muse route and handle it with the appropriate non-design workflow.
@@ -57,7 +58,7 @@ Pass the brief to the specialist skill in context. The handoff is explicit:
 - agent-browser owns browser interaction and evidence from the rendered UI.
 - Muse owns routing, scope, sequencing, acceptance, and the stop condition.
 
-Do not restate a specialist skill's playbook. Load the exact command reference or guide it selects.
+For review or treatment work, read reference/evidence-first-review.md before the specialist command reference. Do not restate a specialist skill's playbook. Load the exact command reference or guide it selects.
 
 ### 3. Choose a bounded plan
 

@@ -25,7 +25,7 @@ The collection combines Pi extensions, model providers, and workflow skills:
 - **Gemini Web provider** — native zero-bridge access to Gemini Web with cookie rotation, slot routing, dynamic model discovery, and prompt-based tool calling.
 - **Ponytail mode** — "lazy senior dev" instructions that steer the agent toward the smallest working change, plus review/audit skills, via [`ponytail`](https://github.com/DietrichGebert/ponytail).
 - **Impeccable** — `/skill:impeccable` reviews and improves UI/UX for web and native apps.
-- **Muse** — a user-invoked workflow router that selects the smallest relevant design skill, guides implementation, and runs bounded verification.
+- **Muse** — a user-invoked workflow router that selects the smallest relevant design skill, adds evidence-first review/treatment discipline, and runs bounded verification.
 - **Stella** — `/skill:stella` rewrites ambiguous technical English using ASD-STE100-inspired rules, with a bundled linter for structural checks.
 - **witr** — `/skill:witr` looks up local processes and occupied ports. It reports the user of the process witr selects and traces what started that process. Requires Bash, `jq`, and the [witr CLI](https://github.com/pranshuparmar/witr#2-installation) on `PATH`.
 - **Goal** — `/goal` conversational goal planning with tasks, subtasks, persistent progress, and an independent completion auditor.
