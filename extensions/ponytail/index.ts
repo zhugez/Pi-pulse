@@ -58,11 +58,14 @@ export async function buildGateSnapshot(
  *
  * text is a path to audit, or a task when isTask is set. A task has no path,
  * so the agent finds the code that the task is about and audits only that.
+ * The command cannot run crapper before the agent finds that code, so the
+ * agent runs crapper (the binary given here) on what it finds.
  */
 export function buildRazorBrief(
   pi: Pick<ExtensionAPI, 'getCommands'>,
   text: string,
   isTask = false,
+  crapper?: string,
 ): string | undefined {
   const skill = pi.getCommands().find((command) => command.name === 'skill:be-delusional');
   if (!skill) return undefined;
@@ -75,6 +78,12 @@ export function buildRazorBrief(
         'That task is not a path.',
         'If the task names no code, file, project or product, do not search and do not audit.',
         'Otherwise, find the code that the task is about.',
+        ...(crapper
+          ? [
+              `Then run \`${crapper} --no-coverage <path of that code>\` with a ${SNAPSHOT_TIMEOUT_MS / 1000} s timeout.`,
+              'Treat the five functions with the highest CC as the gate snapshot. The CRAP gate is 10.',
+            ]
+          : []),
         'Audit only that code.',
         'If you cannot find that code, say so and do not audit.',
         'Do not stop after the audit.',
@@ -137,7 +146,7 @@ export default function registerPonytail(pi: ExtensionAPI): void {
       // A token that is not a path makes the text a task. crapper must not get a task:
       // it scans the whole working directory for a fragment that matches nothing.
       const isTask = text.split(/\s+/).some((token) => token && !existsSync(resolve(ctx.cwd, token)));
-      const brief = buildRazorBrief(pi, text, isTask);
+      const brief = buildRazorBrief(pi, text, isTask, isTask ? resolveCrapper(ctx.cwd) : undefined);
       if (!brief) {
         ctx.ui.notify('/razor needs the be-delusional skill, and that skill is not loaded.', 'error');
         return;

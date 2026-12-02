@@ -145,13 +145,15 @@ test('ponytail: /razor sends one message; a path gets the snapshot, a task skips
     assert.doesNotMatch(sent[0]!, /^name: be-delusional/m);
     assert.match(notices[0]!, /crapper is measuring complexity/);
 
-    // Free text is a task. Handing it to crapper scanned the whole cwd and blocked the command.
+    // Free text is a task. Handing it to crapper scanned the whole cwd and blocked the command,
+    // so the agent gets the crapper command and runs it on the code it finds.
     await commands.get('razor').handler('giúp t xử lý lyngocvu.tech', ctx);
 
     assert.equal(sent.length, 2);
     assert.match(sent[1]!, /^\/skill:ponytail-audit ## Razor[^]*\nThe user's task: giúp t xử lý lyngocvu\.tech\n/);
     assert.match(sent[1]!, /<skill name="be-delusional"/);
     assert.doesNotMatch(sent[1]!, /## Gate snapshot/);
+    assert.match(sent[1]!, /\nThen run `\S+crapper --no-coverage <path of that code>` with a 120 s timeout\.\n/);
     assert.equal(notices.length, 1);
 
     skills = [];

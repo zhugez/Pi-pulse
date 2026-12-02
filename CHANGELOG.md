@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- `/razor <task>` no longer blocks for up to 120 s. Free text went to `crapper` as a path, and `crapper` scanned the whole working directory. A task now skips `crapper`, and the agent audits only the code that the task is about.
+- `/razor <task>` no longer blocks for up to 120 s. Free text went to `crapper` as a path, and `crapper` scanned the whole working directory. For a task, the agent now finds the code that the task is about, then runs `crapper` on that code and audits only that code.
 - `/razor` and `/pnt-opt` show a notice while `crapper` runs.
 
 ## [2.1.0] - 2026-12-03
