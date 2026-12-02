@@ -5,6 +5,7 @@
 ### Changed
 
 - `/razor [path | task]` is now the `razor` skill (`/skill:razor`). It measures the scope, runs `ponytail-audit`, sets a `be-delusional` target, then executes that target and measures again. It edits code without asking for approval. In 2.1.0 it stopped after it wrote a prompt.
+- `razor` has a 15-minute budget, asks what to measure when a task only says "slow" or "lag", and keeps a speed change only when the gain is larger than the measurement noise.
 
 ### Fixed
 
