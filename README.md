@@ -362,7 +362,7 @@ See the [Gemini Web Provider Reference](extensions/gemini-web/README.md) for com
 
 `/pnt-opt` is not a plain alias: before running the audit it takes a `crapper --no-coverage` snapshot of the scope and hands the audit the worst five functions by cyclomatic complexity, so "this is too complex" starts from a number instead of an opinion. Without `crapper` on `PATH` (or `PI_CRAPPER`), the command behaves exactly as before. The snapshot costs ~1.5 s on this repo's `extensions/`.
 
-`/razor [path | task]` runs the same audit and snapshot, then applies the `be-delusional` skill to the findings in the same turn. When an argument is not an existing path, the text is a task: the agent finds the code that the task is about, runs `crapper` on that code and audits only that code. The agent reports the audit, writes one radical-subtraction prompt with a baseline, a hard invariant and a proof bar, then stops for approval. It changes no code. `/pnt-opt` and `/skill:be-delusional` still work on their own.
+`/razor [path | task]` is the short name for `/skill:razor`. The skill does one pass: it measures the scope (`crapper`, line count, the check command of the repository), runs the `ponytail-audit` skill, sets an order-of-magnitude target with the `be-delusional` skill, then executes that target and measures again. **It edits code without asking for approval.** It keeps the work local: no push, no deploy, no new dependency, and it keeps existing tests and uncommitted changes. For a task, the agent first finds the code that the task is about. `/pnt-opt` and `/skill:be-delusional` still work on their own and change no code.
 
 The persisted default mode is stored in `~/.config/ponytail/config.json` (or `$XDG_CONFIG_HOME/ponytail/`).
 
