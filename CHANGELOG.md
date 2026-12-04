@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## [3.0.0] - 2026-12-04
+
+### Breaking changes
+
+- Use `/skill:razor [path | task]` instead of `/razor`. The old command wrote a prompt. The skill applies changes without asking for approval and measures the result.
+
+### Added
+
+- Use `/skill:impeccable` to review and improve web and native interfaces.
+- Use `/skill:muse` to choose a design skill and verify design changes against evidence from the interface.
+
+### Changed
+
+- Razor uses a 15-minute budget by default. It asks what to measure if a speed task gives no metric. It keeps a speed change only when the gain exceeds measurement noise.
+- For free-text tasks, Razor identifies the relevant code before it runs `crapper`. It no longer scans the whole working directory by default.
+- `/pnt-opt` shows a notice while `crapper` runs.
+
 ## [2.1.0] - 2026-12-03
 
 ### Added

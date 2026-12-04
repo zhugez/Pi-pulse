@@ -1,6 +1,7 @@
 // /home/dev/pi-pulse/tests/ponytail.test.mts
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -110,44 +111,39 @@ test('ponytail: /pnt-opt hands the snapshot to the audit and keeps the path arg 
       sendUserMessage: (text: string) => sent.push(text),
     } as any);
 
-    await commands.get('pnt-opt').handler('extensions/', { isIdle: () => true, cwd: '/tmp' });
+    const notices: string[] = [];
+    const ctx = { isIdle: () => true, cwd: '/tmp', ui: { notify: (text: string) => notices.push(text) } };
+    await commands.get('pnt-opt').handler('extensions/', ctx);
 
+    // The command blocks until crapper exits, so the user gets a sign of life first.
+    assert.match(notices[0]!, /crapper is measuring complexity/);
     assert.equal(sent.length, 1);
     assert.match(sent[0]!, /^\/skill:ponytail-audit extensions\/\n\n## Gate snapshot/);
     assert.match(sent[0]!, /CC=14 worst/);
   });
 });
 
-// --- /razor: audit, then be-delusional, in one message ---
+// --- /razor: the short name for the razor skill ---
 
-test('ponytail: /razor sends the path, the snapshot and the be-delusional skill as one message', async () => {
-  await withFakeCrapper(async () => {
-    const commands = new Map<string, any>();
-    const sent: string[] = [];
-    const notices: string[] = [];
-    let skills = [{ name: 'skill:be-delusional', sourceInfo: { path: 'skills/be-delusional/SKILL.md' } }];
-    registerPonytail({
-      registerCommand: (name: string, def: any) => commands.set(name, def),
-      on: () => {},
-      appendEntry: () => {},
-      getCommands: () => skills,
-      sendUserMessage: (text: string) => sent.push(text),
-    } as any);
-    const ctx = { isIdle: () => true, cwd: '/tmp', ui: { notify: (text: string) => notices.push(text) } };
+test('ponytail: /razor forwards its arguments to the razor skill, and the skill references exist', async () => {
+  const commands = new Map<string, any>();
+  const sent: string[] = [];
+  registerPonytail({
+    registerCommand: (name: string, def: any) => commands.set(name, def),
+    on: () => {},
+    appendEntry: () => {},
+    sendUserMessage: (text: string) => sent.push(text),
+  } as any);
 
-    await commands.get('razor').handler('extensions/', ctx);
+  // No cwd: a task is free text, and the command must never hand it to crapper.
+  await commands.get('razor').handler(' giúp t xử lý lyngocvu.tech ', { isIdle: () => true });
+  await commands.get('razor').handler('', { isIdle: () => true });
 
-    assert.equal(sent.length, 1);
-    assert.match(sent[0]!, /^\/skill:ponytail-audit extensions\/\n\n## Gate snapshot[^]*\n\n## Razor/);
-    assert.match(sent[0]!, /cut what the audit found in extensions\/\./);
-    assert.match(sent[0]!, /<skill name="be-delusional" location="skills\/be-delusional\/SKILL\.md">\n# Be delusional/);
-    assert.match(sent[0]!, /The hard invariant[^]*<\/skill>$/);
-    assert.doesNotMatch(sent[0]!, /^name: be-delusional/m);
+  assert.deepEqual(sent, ['/skill:razor giúp t xử lý lyngocvu.tech', '/skill:razor']);
 
-    skills = [];
-    await commands.get('razor').handler('', ctx);
-
-    assert.equal(sent.length, 1);
-    assert.match(notices[0]!, /be-delusional skill/);
-  });
+  // The skill reaches ponytail-audit and be-delusional through relative links.
+  const skill = await readFile('skills/razor/SKILL.md', 'utf8');
+  const links = [...skill.matchAll(/\]\((\.\.[^)]+)\)/g)].map((match) => match[1]!);
+  assert.equal(links.length, 2);
+  for (const link of links) assert.ok(existsSync(join('skills/razor', link)), link);
 });
