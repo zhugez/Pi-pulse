@@ -23,6 +23,18 @@ import {
 } from "./context-policy.js";
 import { envFlag, isEphemeral } from "./env-flag.js";
 import { thinkingSpawnArgs, type CliThinking } from "./thinking-config.js";
+import { forceKillProcess } from "./process-manager/stdio.js";
+
+export {
+  writeUserMessage,
+  sendInterrupt,
+  forceKillProcess,
+  captureStderr,
+} from "./process-manager/stdio.js";
+export {
+  validateCliPresence,
+  validateCliAuth,
+} from "./process-manager/cli-validation.js";
 
 /**
  * Spawn a Claude CLI subprocess with all required flags for stream-json communication.
@@ -273,66 +285,6 @@ export function cleanupSystemPromptFile(sessionKey?: string): void {
   }
 }
 
-/**
- * Write a user message to the subprocess stdin as NDJSON.
- * Does NOT call stdin.end() -- stdin stays open for control_response in Phase 2.
- *
- * Accepts both string (text-only prompt) and array (ContentBlock[] with images)
- * content. JSON.stringify handles both natively. The stream-json protocol
- * supports either format in the content field.
- *
- * @param proc - The Claude subprocess
- * @param prompt - The prompt text or ContentBlock[] to send
- */
-export function writeUserMessage(
-  proc: ChildProcess,
-  prompt: string | any[],
-): void {
-  const message = {
-    type: "user",
-    message: {
-      role: "user",
-      content: prompt,
-    },
-  };
-  proc.stdin!.write(JSON.stringify(message) + "\n");
-}
-
-/**
- * Ask the CLI to end the current turn cleanly — the same interrupt a human
- * Esc produces. Unlike SIGKILL this lets the CLI persist the turn, so the
- * session stays resumable without transcript corruption. The turn then ends
- * with a `result` of subtype `error_during_execution`, which callers must
- * treat as expected.
- */
-export function sendInterrupt(proc: ChildProcess): void {
-  // `exitCode != null` (loose): undefined means "has not exited" on mocks and
-  // some stream wrappers, and must count as alive.
-  if (proc.killed || proc.exitCode != null || !proc.stdin) return;
-  const request = {
-    type: "control_request",
-    request_id: `int-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`,
-    request: { subtype: "interrupt" },
-  };
-  try {
-    proc.stdin.write(JSON.stringify(request) + "\n");
-  } catch {
-    // stdin already closed — the force-kill fallback will handle it.
-  }
-}
-
-/**
- * Force-kill a subprocess immediately via SIGKILL.
- * No-ops if the process is already dead (killed or exited).
- * Cross-platform safe: Node.js treats SIGKILL as forceful termination on Windows.
- *
- * @param proc - The subprocess to force-kill
- */
-export function forceKillProcess(proc: ChildProcess): void {
-  if (proc.killed || proc.exitCode !== null) return;
-  proc.kill("SIGKILL");
-}
-
 /** Registry of active subprocesses for cleanup on teardown. */
 const activeProcesses = new Set<ChildProcess>();
 
@@ -356,89 +308,4 @@ export function killAllProcesses(): void {
     forceKillProcess(proc);
   }
   activeProcesses.clear();
-}
-
-/**
- * Attach a data listener to stderr and accumulate output into a buffer.
- *
- * @param proc - The Claude subprocess
- * @returns A function that returns the accumulated stderr string
- */
-export function captureStderr(proc: ChildProcess): () => string {
-  let buffer = "";
-  proc.stderr!.on("data", (data: Buffer) => {
-    buffer += data.toString();
-  });
-  return () => buffer;
-}
-
-/**
- * Validate that the Claude CLI is installed and on PATH.
- * Throws with install instructions if not found.
- */
-export function validateCliPresence(): void {
-  try {
-    execSync("claude --version", { stdio: "pipe", timeout: 5000 });
-  } catch {
-    throw new Error(
-      "Claude Code CLI not found. Install it: npm install -g @anthropic-ai/claude-code\n" +
-        "Then authenticate by running `claude` and using `/login`.",
-    );
-  }
-}
-
-/**
- * Validate that the Claude CLI is authenticated.
- * Returns false and warns if not authenticated.
- *
- * Claude Code 2.x emits machine-readable JSON on `auth status` when stdout
- * is not a TTY, e.g. `{ "loggedIn": true, "authMethod": "claude.ai", ... }`.
- * We parse it and trust `loggedIn` rather than relying solely on the exit
- * code, because some transient warnings (e.g. token-refresh notices on
- * stderr) can produce a non-zero exit even when the user is signed in.
- *
- * Older CLIs that don't emit JSON fall back to exit-code semantics.
- *
- * @returns true if authenticated, false otherwise
- */
-export function validateCliAuth(): boolean {
-  let stdout: string | Buffer = "";
-  let exitCode: number | null = null;
-  try {
-    stdout = execSync("claude auth status", {
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 5000,
-      encoding: "utf8",
-    });
-    exitCode = 0;
-  } catch (err) {
-    const e = err as { status?: number | null; stdout?: Buffer | string };
-    exitCode = typeof e.status === "number" ? e.status : null;
-    stdout = e.stdout ?? "";
-  }
-
-  const trimmed = (
-    typeof stdout === "string" ? stdout : stdout.toString()
-  ).trim();
-  if (trimmed.startsWith("{")) {
-    try {
-      const parsed = JSON.parse(trimmed) as { loggedIn?: boolean };
-      if (parsed.loggedIn === true) return true;
-      warnUnauth();
-      return false;
-    } catch {
-      // fall through to exit-code semantics
-    }
-  }
-
-  if (exitCode === 0) return true;
-  warnUnauth();
-  return false;
-}
-
-function warnUnauth(): void {
-  console.warn(
-    "[claude-cli] Claude CLI is not authenticated. " +
-      "Run `claude` and use `/login` to authenticate.",
-  );
 }
