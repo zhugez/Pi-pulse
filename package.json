@@ -1,6 +1,6 @@
 {
   "name": "pi-pulse",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "description": "A growing collection of crafted extensions for Pi Coding Agent",
   "keywords": [
     "antigravity",
@@ -101,7 +101,8 @@
     "skills": [
       "./node_modules/@dietrichgebert/ponytail/skills",
       "./skills"
-    ]
+    ],
+    "prompts": ["./prompts/reviewed-change.md"]
   },
   "trustedDependencies": [
     "@code-yeongyu/comment-checker",
