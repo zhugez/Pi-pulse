@@ -1,60 +1,26 @@
 import { goalStorageContext, type GoalStorageContext } from "./storage/goal-root.ts";
-import { commandHint, commandInstructions } from "./goal-controls.ts";
+import { commandHint } from "./goal-controls.ts";
 import { cacheGoalHistory } from "./goal-prompt-cache.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import {
-	GOAL_EVENT_ENTRY,
-	assistantTurnTokens,
-	extractGoalIdFromInjectedMessage,
-	goalEventMessageId,
-	hasAbortedAssistantMessage,
-	hasErrorAssistantMessage,
-	hasNetworkErrorAssistantMessage,
-	isAbortedAssistantMessage,
-	isErrorAssistantMessage,
-	isMeaningfulProgressToolCall,
-} from "./goal-format.ts";
-import { buildCompactionSummary, buildPostCompactionGoalDelta } from "./goal-compaction.ts";
-import { latestAuditorResultForGoal, readGoalLedger, goalRuntimeEvents, invalidateGoalLedgerCache } from "./goal-ledger.ts";
-import { shouldArmPostCompactReminder, shouldInjectPostCompactReminder } from "./goal-policy.ts";
-import { formatTokenValue } from "./goal-core.ts";
+import { GOAL_EVENT_ENTRY, assistantTurnTokens, extractGoalIdFromInjectedMessage, goalEventMessageId, hasAbortedAssistantMessage, hasErrorAssistantMessage, hasNetworkErrorAssistantMessage, isAbortedAssistantMessage, isErrorAssistantMessage, isMeaningfulProgressToolCall } from "./goal-format.ts";
+import { invalidateGoalLedgerCache } from "./goal-ledger.ts";
+import { shouldArmPostCompactReminder } from "./goal-policy.ts";
 import { loadGoalSettings, invalidateGoalSettingsCache } from "./goal-settings.ts";
-import { modelBudgetLine, budgetRemaining } from "./goal-accounting.ts";
-import { asRecord, nowIso, type AssistantMessageLike, type GoalRecord } from "./goal-record.ts";
+import { asRecord, nowIso, type AssistantMessageLike } from "./goal-record.ts";
 import { goalSelectorLabel, otherOpenGoalCount } from "./goal-pool.ts";
 import { invalidateGoalPoolCache } from "./storage/goal-files.ts";
-import { checkpointTriggerPrompt } from "./prompts/goal-prompts.ts";
 import { consumeOracleFollowupMarker, hasPendingOracleAdviceForFocusedGoal } from "./goal-oracle.ts";
 import { LiveTailRetention } from "./goal-live-retention.ts";
-import {
-	goalPromptParts,
-	staleContinuationPrompt,
-	unfocusedOpenGoalsPrompt,
-	untrustedObjectiveBlock,
-} from "./prompts/goal-prompts.ts";
 import { hasActiveDraft, rehydrateDraft } from "./goal-drafting.ts";
 import { syncTerminalInputPause } from "./goal-widget.ts";
 import type { GoalCore } from "./goal-state.ts";
 import { filterGoalSessionContext, isStaleExtensionContextError } from "./goal-session-safety.ts";
 import { registerGoalContext } from "./goal-context.ts";
-import type { GoalMutationOutcome } from "./goal-service.ts";
+import { archiveDeferredCompletedGoal } from "./goal-events/archive-completed.ts";
+import { compactGoalCheckpointContext } from "./goal-events/checkpoint-context.ts";
+import { currentGoalContextParts } from "./goal-events/goal-context-parts.ts";
 
-/** Normalize checkpoints independently: deleting old markers shifts the cached prefix. */
-export function compactGoalCheckpointContext(
- messages: readonly unknown[],
- _currentGoal: GoalRecord | null,
-): unknown[] | null {
- let output: unknown[] | null = null;
- for (let i = 0; i < messages.length; i++) {
-  const message = messages[i] as { customType?: string; details?: unknown; content?: unknown };
-  const id = goalEventMessageId(message);
-  if (id === null) { output?.push(message); continue; }
-  output ??= messages.slice(0, i);
-  output.push({ ...message, content: checkpointTriggerPrompt(id), display: false,
-   details: { version: 2, kind: "checkpoint", goalId: id } });
- }
- return output;
-}
+export { compactGoalCheckpointContext } from "./goal-events/checkpoint-context.ts";
 
 /**
  * The goal extension's lifecycle event handlers (context, turn_start,
@@ -103,7 +69,7 @@ export function registerGoalEvents(core: GoalCore): void {
    if (session.keys.size > 16) session.keys.delete(session.keys.values().next().value!);
   }
 		if (sessionKey === "unidentified") liveRetention.clear(sessionKey);
-		const parts = currentGoalContextParts(ctx);
+		const parts = currentGoalContextParts(core, ctx);
 		if (parts) {
 			// Retain previously sent tails verbatim at their anchors so this
 			// request extends the previous one instead of displacing its tail.
@@ -216,68 +182,7 @@ export function registerGoalEvents(core: GoalCore): void {
 		}
 		core.refreshGoalDisplayFromDisk(ctx);
 
-		// Archive a goal that was marked complete but whose archival was deferred
-		// so the agent could see/recognize the audit result first.
-		// This runs after the agent's turn ends — the agent has now seen the result.
-		if (core.state.goal?.status === "complete" && !core.state.goal?.archivedPath) {
-			const completedGoal = core.state.goal;
-			let archiveResult: GoalMutationOutcome;
-			try {
-				archiveResult = core.goalService.apply(ctx, {
-					reconcile: false,
-					archive: true,
-					commitFocused: false,
-					mutate: () => completedGoal,
-					ledger: (written) => [{
-						type: "goal_completed",
-						goalId: completedGoal.id,
-						archivePath: written.archivedPath,
-						at: nowIso(),
-					}],
-				});
-			} catch (err) {
-				// The archive write throws on failure (e.g. unwritable archived
-				// directory); surface it as a typed outcome (follow-up Stage 3).
-				archiveResult = { ok: false, message: err instanceof Error ? err.message : String(err) };
-			}
-			if (archiveResult.ok) {
-				core.goalsById.delete(completedGoal.id);
-				core.assignFocusedGoalId(null);
-				core.appendFocusEntry(null, "completed");
-				// §16.6: append the dedicated goal_archived event (the completion
-				// transaction keeps goal_completed for compatibility) and emit the
-				// real archive path.
-				try {
-					core.goalService.appendEvents(ctx, [{
-						type: "goal_archived",
-						goalId: completedGoal.id,
-						archivePath: archiveResult.goal?.archivedPath ?? "",
-						at: nowIso(),
-					}]);
-				} catch {
-					// Best-effort; the archive itself already succeeded.
-				}
-				const path = archiveResult.goal?.archivedPath ?? "";
-				ctx.ui.notify(path ? `Goal archived.\nFile: ${path}` : "Goal archived.", "info");
-			} else {
-				// §16.6 failure behavior: never claim success, keep the complete
-				// record recoverable at its active path, and write a diagnostic
-				// ledger event when possible.
-				const remainingPath = completedGoal.activePath ?? "(unknown)";
-				ctx.ui.notify(`Failed to archive completed goal: ${archiveResult.message}. The complete record remains at ${remainingPath}.`, "warning");
-				try {
-					core.goalService.appendEvents(ctx, [{
-						type: "goal_archive_failed",
-						goalId: completedGoal.id,
-						message: archiveResult.message ?? "archive write failed",
-						at: nowIso(),
-					}]);
-				} catch {
-					// Diagnostic write is best-effort.
-				}
-			}
-			core.updateUI(ctx);
-		}
+		archiveDeferredCompletedGoal(core, ctx);
 
 		core.goalService.endTurn(ctx); // P1-3: single flush (lock + write + ledger batch)
 	});
@@ -450,110 +355,6 @@ export function registerGoalEvents(core: GoalCore): void {
 		core.reconcileFocusedGoalFromDisk(ctx);
 		core.runningGoalId = core.state.goal?.status === "active" ? core.state.goal.id : null;
 	});
-
-	/** Request-only state: no live counters, focus, or reminders enter the system prefix. */
-	/** Request-only goal state split into a rarely-changing policy block and per-turn counters. Other branches are stable-only. */
-	function currentGoalContextParts(ctx: ExtensionContext): { state: string; counters?: string } | undefined {
-		const checkpoint = core.runtime.getCheckpointGoalId();
-		if (checkpoint !== null && (core.scheduler.isDenied() || !core.isActionableContinuationGoal(checkpoint))) {
-			return { state: staleContinuationPrompt(checkpoint, core.state.goal) };
-		}
-		// Several prompt enrichments may need the same ledger snapshot. Keep one
-		// local read for this hook instead of repeatedly traversing the cached
-		// ledger when rejection and post-compaction steering overlap.
-		let promptLedger: ReturnType<typeof readGoalLedger> | undefined;
-		const getPromptLedger = () => promptLedger ??= { events: core.state.goal ? goalRuntimeEvents(ctx, core.state.goal.id) : [], malformed: 0 };
-
-		if (!core.state.goal) {
-			// Issue #72: hideUnfocusedPrompt opts out of the model-facing
-			// unfocused reminder only. The stale-checkpoint guard above and
-			// all focused-goal context below are unaffected.
-			if (loadGoalSettings(ctx.cwd).hideUnfocusedPrompt === true) return;
-			const openCount = otherOpenGoalCount(core.goalsById, null);
-			if (openCount > 0) {
-				return { state: commandInstructions(unfocusedOpenGoalsPrompt(openCount), core.loadedCommands) };
-			}
-			return;
-		}
-		if (core.state.goal.status === "complete") return;
-		if (core.state.goal.status === "paused") {
-			const current = core.state.goal;
-			const pauseExtras: string[] = [];
-			if (current.stopReason === "agent") {
-				pauseExtras.push("");
-				pauseExtras.push(`Pause reason: ${current.pauseReason ?? "(unknown)"}`);
-				if (current.pauseSuggestedAction) pauseExtras.push(`Suggested action: ${current.pauseSuggestedAction}`);
-			}
-				// Inject durable auditor feedback if available
-				let auditorExtra = "";
-				try {
-					const ledger = getPromptLedger();
-				const auditorResult = latestAuditorResultForGoal(ledger.events, current.id);
-				if (auditorResult && auditorResult.verdict === "disapproved") {
-					auditorExtra = `\n\n[AUDITOR REJECTION] An independent auditor previously rejected a completion request for this goal. Reason: ${auditorResult.report.slice(0, 300)}\nAddress the auditor's objections before requesting completion again.`;
-				}
-			} catch {
-				// Ledger read failure should not break the prompt
-			}
-		return { state: `[PI GOAL PAUSED goalId=${current.id}]\n${untrustedObjectiveBlock(current)}${pauseExtras.join("\n")}${auditorExtra}\n\nThe goal is paused. Do not autonomously continue substantive work unless the user resumes it with ${commandHint("goal-resume", core.loadedCommands)}. If the user explicitly asks to finish the paused goal and the objective is already satisfied based on available evidence, you may call update_goal({status: "complete"}). To abandon a goal, the user runs ${commandHint("goal-clear", core.loadedCommands)}. Do not report the goal blocked in response to a pause.` };
-		}
-		// Token-budget-limited goals get one-time wrap-up steering: summarize,
-		// do not start new substantive work, never claim completion unless real.
-		if (core.state.goal?.status === "budget_limited") {
-			const limitedGoal = core.state.goal;
-			const budgetText = modelBudgetLine(limitedGoal);
-			// E4: surface the remaining-vs-overshoot fact in the wrap-up steering.
-			const remaining = budgetRemaining(limitedGoal);
-			const balanceText = typeof remaining === "number"
-				? remaining < 0
-					? ` — ${formatTokenValue(-remaining)} over the budget`
-					: ` — ${formatTokenValue(remaining)} remaining`
-				: "";
-			const reminder = core.runtime.consumePostBudgetReminder()
-				? `\n\n[TOKEN BUDGET REACHED goalId=${limitedGoal.id}]\nThe goal's lifetime token-spending cap (not context capacity) has been reached${budgetText ? ` (${budgetText}${balanceText})` : ""}. Wrap up the current work in one final response: summarize what was accomplished and what remains, do not start new substantive work, and do not claim the goal is complete unless it actually is. To continue, the user can use ${commandHint("goal-tweak", core.loadedCommands)} to raise or remove the token budget.`
-				: "";
-		return { state: `[PI GOAL BUDGET LIMITED goalId=${limitedGoal.id}]\n${untrustedObjectiveBlock(limitedGoal)}${budgetText ? `\n${budgetText}` : ""}${reminder}` };
-		}
-  if (core.state.goal.status === "blocked") {
-   const blocked = core.state.goal;
-   return { state: `[PI GOAL BLOCKED goalId=${blocked.id}]\n${untrustedObjectiveBlock(blocked)}\nBlocker: ${blocked.pauseReason ?? "unspecified"}\nThe goal is blocked; the user must run ${commandHint("goal-resume", core.loadedCommands)} before goal work continues.` };
-  }
-		const activeGoal = core.state.goal;
-		const settings = loadGoalSettings(ctx.cwd);
-		const { state: policy, counters } = goalPromptParts(activeGoal, { ...settings, commands: core.loadedCommands }, ctx.getContextUsage?.());
-		// Rare transitional steering rides in the stable block; per-turn usage and
-		// scheduling counters stay in the volatile block so retention grows slowly.
-		let state = policy;
-		// F5: [GOAL STALLED] steering note when the detector fired.
-		const stalledNote = core.checkStall(ctx);
-		if (stalledNote) state += stalledNote;
-		// Inject durable auditor feedback if the latest result was a rejection
-		try {
-			const ledger = getPromptLedger();
-			const auditorResult = latestAuditorResultForGoal(ledger.events, activeGoal.id);
-			if (auditorResult && auditorResult.verdict === "disapproved" && ledger.events.some((e) => e.type === "completion_requested" && e.goalId === activeGoal.id)) {
-				state = `${state}\n\n[AUDITOR REJECTION goalId=${activeGoal.id}]\nAn independent auditor previously rejected a completion request for this goal. Reason: ${auditorResult.report.slice(0, 300)}\nAddress the auditor's objections before requesting completion again.`;
-			}
-		} catch {
-			// Ledger read failure should not break the prompt
-		}
-		if (core.runtime.isPostCompactReminderPending() && shouldInjectPostCompactReminder({ pending: true, goal: activeGoal })) {
-			core.runtime.clearPostCompactReminder();
-			// PR E §62: post-compaction DELTA — the current goal block already
-			// carries objective/policy/task gate/contract; inject only what
-			// compaction may have lost. Falls back to a generic note on ledger
-			// read failure.
-			try {
-				const ledger = getPromptLedger();
-				const otherOpenCount = core.openGoals().filter((g) => g.id !== activeGoal.id).length;
-				const delta = buildPostCompactionGoalDelta({ goal: activeGoal, ledgerEvents: ledger.events, otherOpenCount });
-				state = `${state}\n\n${delta}`;
-			} catch {
-				state = `${state}\n\n[POST-COMPACTION RESYNC goalId=${core.state.goal.id}]\nThe conversation was just compacted. Re-read the objective and continue from the actual artifacts/state; do not rely on memory of the prior chat.`;
-			}
-		}
-		return { state, counters };
-	}
 
 	pi.on("agent_end", async (event, ctx) => {
 		const endedGoalId = core.runningGoalId;
