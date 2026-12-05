@@ -1,8 +1,7 @@
 import { GoalInterruption } from "./goal-interruption.ts";
-import { commandHint, type GoalCommandId, type GoalCommands } from "./goal-controls.ts";
+import type { GoalCommandId, GoalCommands } from "./goal-controls.ts";
 import * as path from "node:path";
 import { goalStorageContext, goalStorageRoot } from "./storage/goal-root.ts";
-import { DOCK_ICON, dockBadge } from "../shared/dock-badge.ts";
 import { type AgentToolResult, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { FOCUS_ENTRY, STATE_ENTRY, GOAL_EVENT_ENTRY, goalDetails } from "./goal-format.ts";
 import { loadGoalSettings, loadGoalSettingsFileConfig } from "./goal-settings.ts";
@@ -11,7 +10,6 @@ import {
 	DRAFTING_GOAL_TOOLS,
 	applicableGoalTools,
 } from "./goal-tool-names.ts";
-import { budgetReached } from "./goal-accounting.ts";
 import {
 	asRecord,
 	cloneGoal,
@@ -34,7 +32,6 @@ import {
 	sanitizeGoalPaths,
 } from "./storage/goal-files.ts";
 import { GoalService } from "./goal-service.ts";
-import { goalActivityEvents } from "./goal-ledger.ts";
 import { GoalAccounting } from "./goal-accounting.ts";
 import { newGoalScheduler } from "./goal-scheduler-state.ts";
 import { GoalScheduler } from "./goal-scheduler.ts";
@@ -43,14 +40,16 @@ import { GoalAuditMessages } from "./goal-session-safety.ts";
 import {
 	focusedGoalFromPool,
 	openGoalsFromPool,
-	otherOpenGoalCount,
 	resolveSessionFocus,
 } from "./goal-pool.ts";
 import { buildGoalRunningNotification } from "./widgets/goal-notifications.ts";
-import { GOAL_WIDGET_KEY, GoalWidgetComponent, liveDisplayGoal, makeGoalWidgetFactory, type AuditorWidgetProgress } from "./widgets/goal-widget.ts";
+import { GoalWidgetComponent, liveDisplayGoal, type AuditorWidgetProgress } from "./widgets/goal-widget.ts";
 import type { AuditVerdict } from "./widgets/auditor-dashboard-model.ts";
 import { runGoalCompletionAuditor } from "./goal-auditor.ts";
 import type { ActiveGoalAudit, GoalCore } from "./state/goal-core-types.ts";
+import { applyGoalBudget } from "./state/goal-budget.ts";
+import { createGoalStallMonitor } from "./state/goal-stall.ts";
+import { createGoalUi } from "./state/goal-ui.ts";
 export type { ActiveGoalAudit, GoalCore };
 
 export function createGoalCore(
@@ -423,43 +422,7 @@ export function createGoalCore(
 		state.goal = next;
 		persist(ctx);
 
-		// One warning per accounting update, even when several thresholds are crossed.
-		const budgetGoal = state.goal;
-		if (budgetGoal && budgetGoal.status === "active" && typeof budgetGoal.tokenBudget === "number" && budgetGoal.tokenBudget > 0 && budgetGoal.usage.tokensUsed > 0) {
-			const pct = budgetGoal.usage.tokensUsed / budgetGoal.tokenBudget;
-			const crossed = [0.5, 0.75, 0.9].filter(threshold => pct >= threshold && !budgetWarningsFired.has(`${budgetGoal.id}:${budgetGoal.tokenBudget}:${threshold}`));
-			for (const threshold of crossed) budgetWarningsFired.add(`${budgetGoal.id}:${budgetGoal.tokenBudget}:${threshold}`);
-			if (crossed.length) {
-				try {
-					goalService.appendEvents(ctx, [{type: "goal_budget_warning", goalId: budgetGoal.id, budget: budgetGoal.tokenBudget, tokensUsed: budgetGoal.usage.tokensUsed, pct: Math.round(pct * 100), at: nowIso()}]);
-				} catch { /* Alert must never crash the turn. */ }
-				ctx.ui.notify(`Token budget ${Math.round(pct * 100)}% used (${budgetGoal.usage.tokensUsed}/${budgetGoal.tokenBudget} tokens). Use ${commandHint("goal-tweak", core.loadedCommands)} to change or remove the budget.`, "warning");
-			}
-		}
-
-		// Token-budget transition: when accounted usage reaches the budget, mark the
-		// goal budget_limited exactly once (status no longer active, so accounting
-		// stops and the transition cannot re-fire), emit the ledger event, arm the
-		// one-time wrap-up steering, and cancel pending continuations.
-		if (budgetGoal && budgetGoal.status === "active" && typeof budgetGoal.tokenBudget === "number" && budgetReached(budgetGoal)) {
-			const transition = goalService.apply(ctx, {
-				reconcile: false,
-				mutate: (g) => ({ ...g, status: "budget_limited" as const, updatedAt: nowIso() }),
-				ledger: (written) => [{
-					type: "goal_budget_limited",
-					goalId: written.id,
-					budget: budgetGoal.tokenBudget ?? 0,
-					tokensUsed: written.usage.tokensUsed,
-					at: written.updatedAt,
-				}],
-			});
-			if (transition.ok) {
-				runtime.armPostBudgetReminder();
-				runtime.clearContinuationState();
-				accounting.clear();
-				updateUI(ctx);
-			}
-		}
+		applyGoalBudget(ctx, state.goal, { goalService, runtime, accounting, budgetWarningsFired, loadedCommands: core.loadedCommands, updateUI });
 	}
 
 	function syncGoalPromptFromDisk(ctx: ExtensionContext): boolean {
@@ -488,166 +451,22 @@ export function createGoalCore(
 	}
 
 	const goalWidgetComponentRef: { current: GoalWidgetComponent | null } = { current: null };
-	let widgetRegistered = false;
-
-	function clearGoalWidget(ctx: ExtensionContext): void {
-  lastUiCtx = null;
-  widgetRegistered = false;
-  goalWidgetComponentRef.current = null;
-  if (ctx.hasUI) {
-   ctx.ui.setStatus("goal", undefined);
-   ctx.ui.setWidget(GOAL_WIDGET_KEY, undefined);
-  }
- }
-
-	/**
-	 * Live above-editor widget for the active goal. Inspired by rpiv-todo's
-	 * TodoOverlay: register the widget once with a factory, read live state
-	 * via the closure at render time, and call `tui.requestRender()` on every
-	 * state change so the overlay refreshes without re-registration. Normal pi
-	 * renders still read current values through the closure; do not request
-	 * periodic renders just to tick elapsed time because terminal redraws pull
-	 * users out of scrollback while they review long goals and earlier context.
-	 *
-	 * Layout (sisyphus, running):
-	 *   <bolt> Sisyphus  [███░░] 3/5
-	 *   ├─ * extract validator … wire it … update tests.
-	 *   ├─ Status: sisyphus running · auto-continue · 14m 21s · 24.3k tokens
-	 *   └─ .pi/goals/active_goal_xxx.md
-	 *
-	 * Layout (paused with blocker):
-	 *   - Goal paused
-	 *   ├─ * improve benchmark coverage for the parser
-	 *   ├─ Status: paused (agent) · 2m 14s · 12.4k tokens
-	 *   ├─ Blocker: cannot find the tests directory
-	 *   └─ Suggested: ask the user for the test location
-	 */
-
-	let lastGoalActivityAt = Date.now();
-	let stallNotified = false;
+	const stall = createGoalStallMonitor(() => state.goal, goalService);
+	const { touchGoalActivity, checkStall } = stall;
 	const budgetWarningsFired = new Set<string>(); // "goalId:budget:threshold"
-
-	function touchGoalActivity(): void {
-		lastGoalActivityAt = Date.now();
-		stallNotified = false;
-	}
-
-	function checkStall(ctx: ExtensionContext): string {
-		if (!state.goal || state.goal.status !== "active" || !state.goal.autoContinue) return "";
-		const timeoutMinutes = loadGoalSettings(ctx.cwd).stallTimeoutMinutes ?? 0;
-		if (timeoutMinutes <= 0 || stallNotified) return "";
-		const idleMs = Date.now() - lastGoalActivityAt;
-		if (idleMs < timeoutMinutes * 60_000) return "";
-		stallNotified = true;
-		const goalId = state.goal.id;
-		try {
-			goalService.appendEvents(ctx, [{
-				type: "goal_stalled",
-				goalId,
-				reason: `No continuation or tool activity for ${timeoutMinutes} minute${timeoutMinutes === 1 ? "" : "s"}.`,
-				at: nowIso(),
-			}]);
-		} catch {
-			// Stall detection must never crash the turn.
-		}
-		ctx.ui.notify(`Goal stalled: no activity for ${timeoutMinutes} minute${timeoutMinutes === 1 ? "" : "s"}.`, "warning");
-		return `\n\n[GOAL STALLED goalId=${goalId}]\nNo continuation or tool activity for ${timeoutMinutes} minute${timeoutMinutes === 1 ? "" : "s"}. Report your progress or ask the user to pause or resume the goal.`;
-	}
-
-	let uiFlushScheduled = false;
-	let lastUiCtx: ExtensionContext | null = null;
-
-	/**
-	 * P1-9: coalesced widget updates. Multiple updateUI calls within one
-	 * synchronous block (a tool handler typically calls it 2–4 times) collapse
-	 * into a single microtask render; the final turn_end render still shows the
-	 * latest state. The render itself reads live state at flush time.
-	 */
-	function updateUI(ctx: ExtensionContext): void {
-		if (!ctx.hasUI) return;
-		lastUiCtx = ctx;
-		if (uiFlushScheduled) return;
-		uiFlushScheduled = true;
-		queueMicrotask(() => {
-			uiFlushScheduled = false;
-			if (lastUiCtx) renderUI(lastUiCtx);
-		});
-	}
-
-	function renderUI(ctx: ExtensionContext): void {
-		if (!interruption.isHeld()) ctx.ui.setStatus("goal-interrupt", undefined);
-		const goalCwd = ctx.cwd;
-		const storage = goalStorageContext(ctx);
-		const totalOpen = otherOpenGoalCount(goalsById, null);
-		if (!state.goal && totalOpen === 0) {
-			clearGoalWidget(ctx);
-			return;
-		}
-		if (!state.goal) {
-			// PR #29: layered hideUnfocusedBanner suppresses BOTH the unfocused
-			// widget and the status hint. Focused dashboards and audit UI are
-			// unaffected; the model-facing [PI GOAL UNFOCUSED] prompt is unchanged.
-			if (loadGoalSettings(ctx.cwd).hideUnfocusedBanner === true) {
-				clearGoalWidget(ctx);
-				return;
-			}
-			ctx.ui.setStatus(
-				"goal",
-				`${dockBadge(ctx.ui.theme, DOCK_ICON.goal, "goal", "off")} ${ctx.ui.theme.fg("muted", `unfocused [${totalOpen} open] - ${commandHint("goal-focus", core.loadedCommands)}`)}`,
-			);
-			if (!widgetRegistered) {
-				ctx.ui.setWidget(
-					GOAL_WIDGET_KEY,
-					makeGoalWidgetFactory({
-						getGoal: () => goalForDisplay() ?? state.goal,
-						getOpenGoalCount: () => otherOpenGoalCount(goalsById, null),
-						getAuditorProgress: () => auditProgress,
-						getSettings: () => ({ ...loadGoalSettings(goalCwd), commands: core.loadedCommands }),
-						getDebugMode: () => debugMode,
-						getStalled: () => stallNotified,
-						getExpanded: () => dashboardExpanded,
-						getLedgerEvents: () => state.goal ? goalActivityEvents(storage, state.goal.id) : [],
-						getAuditResult: () => auditResult,
-						componentRef: goalWidgetComponentRef,
-					}),
-					{ placement: "aboveEditor" },
-				);
-				widgetRegistered = true;
-			} else {
-				goalWidgetComponentRef.current?.update();
-			}
-			return;
-		}
-
-		// The goal widget is the single home for goal status: the status line
-		// lives in the compact/expanded dashboard (goal: <label> [<usage>]
-		// (+N open)), so the focused-goal footer segment is cleared — a stale
-		// unfocused hint or earlier status must not linger once a goal is
-		// focused. The unfocused branch above still sets its own hint.
-		ctx.ui.setStatus("goal", undefined);
-
-		if (!widgetRegistered) {
-			ctx.ui.setWidget(
-				GOAL_WIDGET_KEY,
-				makeGoalWidgetFactory({
-					getGoal: () => goalForDisplay() ?? state.goal,
-					getOpenGoalCount: () => otherOpenGoalCount(goalsById, null),
-					getAuditorProgress: () => auditProgress,
-					getSettings: () => ({ ...loadGoalSettings(goalCwd), commands: core.loadedCommands }),
-					getDebugMode: () => debugMode,
-					getStalled: () => stallNotified,
-					getExpanded: () => dashboardExpanded,
-					getLedgerEvents: () => state.goal ? goalActivityEvents(storage, state.goal.id) : [],
-					getAuditResult: () => auditResult,
-					componentRef: goalWidgetComponentRef,
-				}),
-				{ placement: "aboveEditor" },
-			);
-			widgetRegistered = true;
-		} else {
-			goalWidgetComponentRef.current?.update();
-		}
-	}
+	const { updateUI, clearGoalWidget } = createGoalUi({
+		getGoal: () => state.goal,
+		getPool: () => goalsById,
+		isInterruptionHeld: () => interruption.isHeld(),
+		goalForDisplay: () => goalForDisplay(),
+		getAuditProgress: () => auditProgress,
+		getDebugMode: () => debugMode,
+		getStalled: () => stall.isStalled(),
+		getExpanded: () => dashboardExpanded,
+		getAuditResult: () => auditResult,
+		getLoadedCommands: () => core.loadedCommands,
+		componentRef: goalWidgetComponentRef,
+	});
 
 	async function loadState(ctx: ExtensionContext): Promise<void> {
   const revision = ++focusRevision;
