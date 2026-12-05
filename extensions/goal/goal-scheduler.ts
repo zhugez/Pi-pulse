@@ -6,6 +6,7 @@ import { asRecord, type GoalRecord } from "./goal-record.ts";
 import { budgetReached } from "./goal-accounting.ts";
 import { loadGoalSettings, invalidateGoalSettingsCache } from "./goal-settings.ts";
 import { newGoalScheduler, schedulerSummary, type GoalContinuation, type GoalSchedulerState } from "./goal-scheduler-state.ts";
+import { applyWaitDeclaration, claimDispatch, goalContent, idleDelay, implicitReady, paceIdle } from "./goal-scheduler/scheduler-decisions.ts";
 
 /** Scheduling intent is durable; timers only arrange an opportunity to claim it. */
 export class GoalScheduler {
@@ -29,28 +30,6 @@ export class GoalScheduler {
 	private limit(ctx: ExtensionContext): number | undefined { return loadGoalSettings(ctx.cwd).maxAutonomousRuns; }
 	private strict(ctx: ExtensionContext, s: GoalSchedulerState): boolean {
 		return loadGoalSettings(ctx.cwd).strictExecutionContract === true || !!s.wait;
-	}
-	private implicitReady(s: GoalSchedulerState): void {
-		s.phase = "ready"; s.dispatch = undefined; s.generation = randomUUID();
-		s.decision = { kind: "ready", purpose: "ready" };
-	}
-	private goalContent(goal: GoalRecord | null): string | undefined {
-		return goal ? JSON.stringify([goal.objective, goal.sisyphus, goal.verificationContract, goal.taskList, goal.currentTaskId]) : undefined;
-	}
-	private paceIdle(s: GoalSchedulerState, goal: GoalRecord): void {
-		if (this.runHadWork || this.goalContent(goal) !== this.runGoalContent) {
-			s.idle = undefined;
-			return;
-		}
-		// One immediate reasoning-only continuation, then 30s, 60s, 120s,
-		// 240s and 300s. Saturate the streak to keep long-running state bounded.
-		const runs = Math.min(6, (s.idle?.runs ?? 0) + 1);
-		const delay = runs === 1 ? 0 : Math.min(300_000, 30_000 * 2 ** (runs - 2));
-		s.idle = { runs, nextAt: Date.now() + delay };
-	}
-	private idleDelay(s: GoalSchedulerState): number {
-		return s.phase === "ready" && s.decision?.kind === "ready" && s.decision.purpose === "ready"
-			? Math.max(0, (s.idle?.nextAt ?? 0) - Date.now()) : 0;
 	}
 	private available(ctx: ExtensionContext, s: GoalSchedulerState): boolean {
 		const limit = this.limit(ctx);
@@ -214,22 +193,7 @@ export class GoalScheduler {
 					s.phase = "ready"; s.decision = { kind: "ready", purpose: "ready" }; s.wait = undefined;
 				} else if (input.kind === "wait") {
 					if (!this.strict(ctx, s)) throw new Error(commandInstructions("New waits require strictExecutionContract=true in /goal-settings. This is a user preference; continue pursuing the goal without a wait unless the user opts in.", this.core.loadedCommands));
-					if (typeof input.reason !== "string" || !input.reason.trim() || input.reason.length > 2000) throw new Error("wait requires a nonempty reason (at most 2000 characters).");
-					const deadline = Date.parse(input.deadline);
-					if (!/T.*(?:Z|[+-]\d\d:\d\d)$/.test(input.deadline) || !Number.isSafeInteger(deadline) || deadline <= Date.now()) throw new Error("wait requires a future ISO deadline with a timezone.");
-					if (s.wait) {
-						if (input.wait_id !== s.wait.id || deadline !== s.wait.deadline) throw new Error("Re-declare the current wait_id with its original deadline; checks cannot be reset.");
-						if (input.polling && (input.polling.interval_seconds * 1000 !== s.wait.intervalMs || input.polling.max_checks !== s.wait.remainingChecks)) throw new Error("Existing wait polling cannot be reset; omit polling when re-declaring wait_id.");
-						s.wait.token = randomUUID(); s.wait.signalled = false;
-						if (s.wait.intervalMs) s.wait.nextCheckAt = Date.now() + s.wait.intervalMs;
-					} else {
-						if (input.wait_id) throw new Error("Unknown wait_id.");
-						const polling = input.polling;
-						if (polling && (!Number.isSafeInteger(polling.interval_seconds) || polling.interval_seconds < 1 || polling.interval_seconds > 2_147_483 || !Number.isSafeInteger(polling.max_checks) || polling.max_checks < 1)) throw new Error("Polling requires positive whole interval_seconds (at most 2147483) and max_checks.");
-						s.wait = { id: randomUUID(), token: randomUUID(), reason: input.reason.trim(), deadline,
-							...(polling ? { intervalMs: polling.interval_seconds * 1000, remainingChecks: polling.max_checks, nextCheckAt: Date.now() + polling.interval_seconds * 1000 } : {}) };
-					}
-					s.phase = "waiting"; s.decision = { kind: "wait" };
+					applyWaitDeclaration(s, input);
 				} else throw new Error("Unknown continuation kind.");
 				s.dispatch = undefined;
 				s.generation = randomUUID();
@@ -260,7 +224,7 @@ export class GoalScheduler {
 		this.inRun = true; this.declared = false; this.denied = false;
 		this.runGoalId = this.core.state.goal?.id;
 		this.runPacingEnabled = loadGoalSettings(ctx.cwd).idleContinuationBackoff === true;
-		this.runGoalContent = this.runPacingEnabled ? this.goalContent(this.core.state.goal) : undefined;
+		this.runGoalContent = this.runPacingEnabled ? goalContent(this.core.state.goal) : undefined;
 		this.runHadWork = false;
 		this.cancelTimer(); this.core.runtime.clearContinuationTimer();
 		this.core.runningGoalId = this.core.state.goal?.id ?? null;
@@ -328,7 +292,7 @@ export class GoalScheduler {
 				if (strict || (s.decision.kind === "ready" && s.decision.purpose !== "ready")) { this.schedule(ctx); return; }
 			}
 			if (!strict) {
-				this.update(ctx, (state, current) => { this.implicitReady(state); if (loadGoalSettings(ctx.cwd).idleContinuationBackoff && this.runPacingEnabled) this.paceIdle(state, current); else state.idle = undefined; });
+				this.update(ctx, (state, current) => { implicitReady(state); if (loadGoalSettings(ctx.cwd).idleContinuationBackoff && this.runPacingEnabled) paceIdle(state, current, this.runHadWork, this.runGoalContent); else state.idle = undefined; });
 				this.schedule(ctx); return;
 			}
 			if (s.repairUsed || !this.available(ctx, s)) {
@@ -381,7 +345,7 @@ export class GoalScheduler {
 			let s = this.state(ctx, g);
 			if (!loadGoalSettings(ctx.cwd).idleContinuationBackoff && s.idle) s = this.update(ctx, state => { state.idle = undefined; }).scheduler!;
 			if (s.phase === "ready" && s.decision?.kind === "ready" && s.decision.purpose === "repair" && !this.strict(ctx, s)) {
-				s = this.update(ctx, state => this.implicitReady(state)).scheduler!;
+				s = this.update(ctx, state => implicitReady(state)).scheduler!;
 			}
 			if (!["ready", "waiting"].includes(s.phase)) return;
 			if (budgetReached(g)) { this.pause(ctx, "Goal token budget exhausted."); return; }
@@ -396,11 +360,11 @@ export class GoalScheduler {
 					this.later(ctx, due - Date.now(), () => this.schedule(ctx)); return;
 				}
 			}
-			const idleDelay = this.idleDelay(s);
-			if (idleDelay > 0) {
+			const delay = idleDelay(s);
+			if (delay > 0) {
 				this.core.runtime.clearContinuationTimer();
 				this.core.clearActiveAccounting();
-				this.later(ctx, idleDelay, () => this.schedule(ctx)); return;
+				this.later(ctx, delay, () => this.schedule(ctx)); return;
 			}
 			this.cancelTimer();
 			// Runtime readiness polling cannot authorize: claim() is called again at delivery.
@@ -421,20 +385,10 @@ export class GoalScheduler {
 				if (s.generation !== generation) throw new Error("Scheduling generation changed.");
 				if (g.status !== "active" || !g.autoContinue || budgetReached(g) || !this.available(ctx, s)) throw new Error(this.allowanceReason(ctx));
 				if (s.wait && Date.now() >= s.wait.deadline) throw new Error("Wait deadline reached.");
-				if (s.phase === "ready" && s.decision?.kind === "ready" && s.decision.purpose === "repair" && !this.strict(ctx, s)) this.implicitReady(s);
+				if (s.phase === "ready" && s.decision?.kind === "ready" && s.decision.purpose === "repair" && !this.strict(ctx, s)) implicitReady(s);
 				if (!loadGoalSettings(ctx.cwd).idleContinuationBackoff) s.idle = undefined;
-				if (this.idleDelay(s) > 0) { deferred = true; return; }
-				let kind = s.phase === "ready" && s.decision?.kind === "ready" ? s.decision.purpose : undefined;
-				if (s.phase === "waiting" && s.wait) {
-					if (s.wait.signalled) kind = "wake";
-					else if (s.wait.nextCheckAt !== undefined && s.wait.nextCheckAt <= Date.now() && (s.wait.remainingChecks ?? 0) > 0) { kind = "check"; s.wait.remainingChecks!--; }
-				}
-				if (!kind) throw new Error("No scheduling decision authorizes this checkpoint.");
-				s.used++; s.phase = "claimed"; s.dispatch = { id: randomUUID(), kind, claimedAt: Date.now() };
-				if (kind === "repair") s.repairUsed = true;
-				else if (kind !== "recovery") s.repairUsed = false;
-				if (s.wait) { s.wait.signalled = false; s.wait.token = randomUUID(); }
-				result = { generation: s.generation, dispatchId: s.dispatch.id };
+				if (idleDelay(s) > 0) { deferred = true; return; }
+				result = claimDispatch(s);
 			});
 			if (deferred) this.schedule(ctx);
 			return result;
@@ -450,7 +404,7 @@ export class GoalScheduler {
 	}
 	isWaiting(): boolean {
 		const s = this.core.state.goal?.scheduler;
-		return !this.inRun && !!s && (s.phase === "waiting" || (!!this.ctx && loadGoalSettings(this.ctx.cwd).idleContinuationBackoff === true && this.idleDelay(s) > 0));
+		return !this.inRun && !!s && (s.phase === "waiting" || (!!this.ctx && loadGoalSettings(this.ctx.cwd).idleContinuationBackoff === true && idleDelay(s) > 0));
 	}
 	isDenied(): boolean { return this.denied; }
 }
