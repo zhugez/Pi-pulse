@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Use `rust-engineering` for Rust changes that need ownership, API, Cargo, or safety checks.
+
 ## [3.2.0] - 2026-12-05
 
 ### Added
