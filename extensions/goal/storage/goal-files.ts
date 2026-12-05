@@ -1,7 +1,7 @@
 import { goalStoragePath, isExternalGoalStorage, type GoalStorageContext } from "./goal-root.ts";
 import * as fs from "node:fs";
 import { writeGoalFileAtomicSync, statIfPresent } from "./goal-files/atomic-goal-write.ts";
-import { scanActiveGoalFilesAsync } from "./goal-files/active-scan-async.ts";
+import { readPoolWithSnapshotAsync, readPoolWithSnapshotSync } from "./goal-files/pool-read.ts";
 import { normalizeGoalRecord, normalizeRelPath, nowIso, type GoalRecord } from "../goal-record.ts";
 import {
 	ARCHIVED_GOALS_DIR,
@@ -14,16 +14,7 @@ import {
 	sanitizeGoalPaths,
 } from "./goal-files/goal-paths.ts";
 import { extractObjectiveFromBody, findJsonObjectEnd, serializeGoalFile } from "./goal-files/goal-file-format.ts";
-import {
-	activeGoalNamesMatchAsync,
-	activeGoalNamesMatchSync,
-	hydratePoolFromSnapshot,
-	readPoolSnapshotAsync,
-	readPoolSnapshotSync,
-	updatePoolSnapshotSync,
-	writePoolSnapshotAsync,
-	writePoolSnapshotSync,
-} from "./goal-files/pool-snapshot.ts";
+import { updatePoolSnapshotSync } from "./goal-files/pool-snapshot.ts";
 
 export {
 	ARCHIVED_GOALS_DIR,
@@ -247,40 +238,13 @@ export function readActiveGoalPoolView(ctx: GoalFileContext): ReadonlyMap<string
  const root = goalStoragePath(ctx, GOALS_DIR);
  const cached = goalPoolCache.get(root);
  if (cached) return cached;
- const pool = readPoolWithSnapshotSync(ctx, root);
+ const pool = readPoolWithSnapshotSync(ctx, root, scanActiveGoalFiles);
  goalPoolCache.set(root, pool);
  return pool;
 }
 
 export function readActiveGoalPool(ctx: GoalFileContext): Map<string, GoalRecord> {
 	return new Map(readActiveGoalPoolView(ctx));
-}
-
-/** Cold pool read: serve the persisted snapshot when the goals dir is unchanged (2 ops),
- * or when only non-goal entries changed (ledger churn: one extra readdir to verify the
- * active_goal filename set is identical — catches external add/remove). Otherwise full
- * scan + re-snapshot (external goal add/remove or no snapshot yet). */
-function readPoolWithSnapshotSync(ctx: GoalFileContext, root: string): Map<string, GoalRecord> {
-	let rootStat: fs.Stats | null = null;
-	try {
-		rootStat = fs.lstatSync(root);
-	} catch {
-		rootStat = null;
-	}
-	if (rootStat && !rootStat.isSymbolicLink()) {
-		const snapshot = readPoolSnapshotSync(ctx, root);
-		if (snapshot) {
-			if (snapshot.dirMtimeMs === rootStat.mtimeMs || activeGoalNamesMatchSync(root, snapshot)) {
-				return hydratePoolFromSnapshot(snapshot);
-			}
-		}
-	}
-	const pool = new Map<string, GoalRecord>();
-	for (const goal of scanActiveGoalFiles(ctx, root)) {
-		pool.set(goal.id, goal);
-	}
-	writePoolSnapshotSync(ctx, root, Array.from(pool.values()));
-	return pool;
 }
 
 /**
@@ -294,27 +258,7 @@ export async function readActiveGoalPoolAsync(ctx: GoalFileContext): Promise<Map
 	const root = goalStoragePath(ctx, GOALS_DIR);
 	const cachedPool = goalPoolCache.get(root);
 	if (cachedPool) return new Map(cachedPool);
-	const pool = await readPoolWithSnapshotAsync(ctx, root);
+	const pool = await readPoolWithSnapshotAsync(ctx, root, parseGoalContentCached);
 	goalPoolCache.set(root, pool);
 	return new Map(pool);
-}
-
-async function readPoolWithSnapshotAsync(ctx: GoalFileContext, root: string): Promise<Map<string, GoalRecord>> {
-	let rootStat: fs.Stats | null = null;
-	try {
-		rootStat = await fs.promises.lstat(root);
-	} catch {
-		rootStat = null;
-	}
-	if (rootStat && !rootStat.isSymbolicLink()) {
-		const snapshot = await readPoolSnapshotAsync(ctx, root);
-		if (snapshot) {
-			if (snapshot.dirMtimeMs === rootStat.mtimeMs || (await activeGoalNamesMatchAsync(root, snapshot))) {
-				return hydratePoolFromSnapshot(snapshot);
-			}
-		}
-	}
-	const pool = await scanActiveGoalFilesAsync(ctx, root, parseGoalContentCached);
-	await writePoolSnapshotAsync(ctx, root, Array.from(pool.values()));
-	return pool;
 }
