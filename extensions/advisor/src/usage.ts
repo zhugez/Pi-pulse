@@ -2,27 +2,15 @@ import type { Usage } from "@earendil-works/pi-ai/compat";
 
 import { isNumber, isRecordOf } from "./content-utils.ts";
 import type { JsonValue, RecordValue } from "./content-utils.ts";
+import { formatUsageFields } from "./usage/format.ts";
+import type { AdvisorUsageSnapshot, AdvisorUsageTotals } from "./usage/types.ts";
 
-export interface AdvisorUsageSnapshot {
-  cacheRead?: number;
-  cacheWrite?: number;
-  cost?: number;
-  input?: number;
-  output?: number;
-  totalTokens?: number;
-}
-
-export interface AdvisorUsageTotals {
-  cacheRead?: number;
-  cacheWrite?: number;
-  calls: number;
-  cost?: number;
-  costCalls: number;
-  input?: number;
-  knownCalls: number;
-  output?: number;
-  totalTokens?: number;
-}
+export type { AdvisorUsageSnapshot, AdvisorUsageTotals } from "./usage/types.ts";
+export {
+  formatAdvisorUsageStatus,
+  formatAdvisorUsageTotals,
+  formatTokenCount,
+} from "./usage/format.ts";
 
 const finite = (value: JsonValue | undefined): number | undefined =>
   isNumber(value) && Number.isFinite(value) && value >= 0 ? value : undefined;
@@ -229,74 +217,8 @@ export const addAdvisorUsage = <Input>(
   }
 };
 
-export const formatTokenCount = (value: number) => {
-  if (value < 1000) {
-    return String(value);
-  }
-
-  if (value < 10_000) {
-    return `${(value / 1000).toFixed(1)}k`;
-  }
-
-  if (value < 1_000_000) {
-    return `${Math.round(value / 1000)}k`;
-  }
-
-  if (value < 10_000_000) {
-    return `${(value / 1_000_000).toFixed(1)}M`;
-  }
-
-  return `${Math.round(value / 1_000_000)}M`;
-};
-
-const formatCost = (value: number) => `$${value.toFixed(4)}`;
-
-const formatUsageFields = (usage: AdvisorUsageSnapshot): string | undefined => {
-  const tokens = [
-    usage.input === undefined ? undefined : `↑${formatTokenCount(usage.input)}`,
-    usage.output === undefined
-      ? undefined
-      : `↓${formatTokenCount(usage.output)}`,
-    usage.cacheRead === undefined
-      ? undefined
-      : `cr:${formatTokenCount(usage.cacheRead)}`,
-    usage.cacheWrite === undefined
-      ? undefined
-      : `cw:${formatTokenCount(usage.cacheWrite)}`,
-  ].filter((value): value is string => value !== undefined);
-
-  if (tokens.length === 0 && usage.totalTokens !== undefined) {
-    tokens.push(`tokens:${formatTokenCount(usage.totalTokens)}`);
-  }
-
-  if (usage.cost !== undefined) {
-    tokens.push(formatCost(usage.cost));
-  }
-
-  return tokens.join(" · ") || undefined;
-};
-
 export const formatAdvisorUsage = <Input>(usage: Input) => {
   const snapshot = snapshotAdvisorUsage(usage);
 
   return snapshot ? formatUsageFields(snapshot) : undefined;
-};
-
-export const formatAdvisorUsageTotals = (totals: AdvisorUsageTotals) => {
-  const usage = formatUsageFields(totals);
-  const missing = totals.calls - totals.knownCalls;
-
-  return (
-    [usage, missing > 0 ? `${missing} without usage data` : undefined]
-      .filter((value): value is string => value !== undefined)
-      .join(" · ") || "unavailable"
-  );
-};
-
-export const formatAdvisorUsageStatus = (totals: AdvisorUsageTotals) => {
-  if (totals.calls === 0) {
-    return undefined;
-  }
-
-  return `${totals.calls} call${totals.calls === 1 ? "" : "s"} · ${formatAdvisorUsageTotals(totals)}`;
 };
