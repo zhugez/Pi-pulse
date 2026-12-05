@@ -1,76 +1,37 @@
 import type {
   ClassifierApi,
-  ClassifierContext,
   ClassifierModel,
   ClassifierResult,
   ModelsClassifierOptions,
-  Usage,
 } from "@earendil-works/pi-ai";
 
 import { advisorJevTimeoutMsRef } from "../config/state.ts";
-import { isRecordOf, isString } from "../content-utils.ts";
+import { isRecordOf } from "../content-utils.ts";
 import type { JsonValue } from "../content-utils.ts";
+import {
+  normalizeClassifierAnswers,
+  normalizedUsage,
+} from "./classifier/answers.ts";
+import type {
+  JevAnswers,
+  JevClassifierContext,
+  JevClassifierOptions,
+  JevClassifierResult,
+  JevQuestionSet,
+} from "./classifier/types.ts";
 import { JevFailure } from "./failure.ts";
 import { nativeScreeningQuestions } from "./questions.ts";
 import type { JevState } from "./state.ts";
 
-export type JevQuestionSet = ClassifierContext["questions"];
-
-interface JevBooleanPolicyAnswer {
-  noul: number;
-  type: "noul";
-}
-
-interface JevChoicePolicyAnswer {
-  choice: string;
-  confidence: number;
-  probabilities: Record<string, number>;
-  type: "choice";
-}
-
-type JevPolicyAnswer = JevBooleanPolicyAnswer | JevChoicePolicyAnswer;
-
-export interface JevAnswers {
-  self_answerable?: JevPolicyAnswer;
-  should_consult?: JevPolicyAnswer;
-  stakes?: JevPolicyAnswer;
-}
-
-interface JevClassifierUsage {
-  cost?: number;
-  inputTokens: number;
-  outputTokens: number;
-  piUsage?: Usage;
-}
-
-export interface JevClassifierResult {
-  answers: JevAnswers;
-  model: string;
-  usage?: JevClassifierUsage;
-}
-
-export interface JevClassifierOptions {
-  apiKey?: string;
-  signal?: AbortSignal;
-}
-
-export interface JevClassifierRegistry {
-  classify: (
-    model: ClassifierModel<ClassifierApi>,
-    context: ClassifierContext,
-    options?: ModelsClassifierOptions
-  ) => Promise<ClassifierResult>;
-  findOfType: (
-    type: "classifier",
-    provider: string,
-    modelId: string
-  ) => ClassifierModel<ClassifierApi> | undefined;
-}
-
-export interface JevClassifierContext {
-  modelRegistry: JevClassifierRegistry;
-  signal?: AbortSignal;
-}
+export { normalizeClassifierAnswers } from "./classifier/answers.ts";
+export type {
+  JevAnswers,
+  JevClassifierContext,
+  JevClassifierOptions,
+  JevClassifierRegistry,
+  JevClassifierResult,
+  JevQuestionSet,
+} from "./classifier/types.ts";
 
 const REF_PATTERN = /^(?<provider>[^/]+)\/(?<modelId>.+)$/u;
 
@@ -93,168 +54,8 @@ const isClassifierModel = (
   typeof model.api === "string" &&
   isRecordOf(model.cost);
 
-const isProbability = (value: unknown): value is number =>
-  typeof value === "number" &&
-  Number.isFinite(value) &&
-  value >= 0 &&
-  value <= 1;
-
-const normalizedUsage = (
-  usage: Usage | undefined
-): JevClassifierUsage | undefined => {
-  if (!usage) {
-    return undefined;
-  }
-
-  const inputTokens = usage.input;
-  const outputTokens = usage.output;
-  const inputCost = usage.cost?.input;
-  const cacheReadCost = usage.cost?.cacheRead;
-  const cacheWriteCost = usage.cost?.cacheWrite;
-
-  if (
-    !Number.isFinite(inputTokens) ||
-    inputTokens < 0 ||
-    !Number.isFinite(outputTokens) ||
-    outputTokens < 0
-  ) {
-    return undefined;
-  }
-
-  const completeCost =
-    Number.isFinite(inputCost) &&
-    inputCost >= 0 &&
-    Number.isFinite(cacheReadCost) &&
-    cacheReadCost >= 0 &&
-    Number.isFinite(cacheWriteCost) &&
-    cacheWriteCost >= 0;
-
-  const cost = completeCost
-    ? inputCost + cacheReadCost + cacheWriteCost
-    : undefined;
-
-  const piUsage =
-    completeCost && cost !== undefined
-      ? {
-          ...usage,
-          cost: {
-            ...usage.cost,
-            input: inputCost,
-            output: 0,
-            total: cost,
-          },
-        }
-      : undefined;
-
-  return { cost, inputTokens, outputTokens, piUsage };
-};
-
 const abortError = () =>
   new DOMException("Jev classifier call aborted by the caller.", "AbortError");
-
-export const normalizeClassifierAnswers = (
-  result: Pick<ClassifierResult, "answers">,
-  required: readonly (keyof JevAnswers)[]
-): JevAnswers => {
-  if (!isRecordOf(result.answers)) {
-    throw new JevFailure("malformed", "Classifier returned malformed answers.");
-  }
-
-  const answers: JevAnswers = {};
-
-  for (const name of required) {
-    const answer = result.answers[name];
-
-    if (
-      isRecordOf(answer) &&
-      answer.type === "bool" &&
-      isProbability(answer.probability)
-    ) {
-      if (name === "self_answerable" || name === "should_consult") {
-        answers[name] = { noul: answer.probability, type: "noul" };
-      } else {
-        throw new JevFailure(
-          "malformed",
-          `Classifier returned an unexpected bool answer for ${name}.`
-        );
-      }
-
-      continue;
-    }
-
-    if (isRecordOf(answer) && answer.type === "choice") {
-      if (!isRecordOf(answer.probabilities) || !isString(answer.choice)) {
-        throw new JevFailure(
-          "malformed",
-          `Classifier returned malformed ${name} choice.`
-        );
-      }
-
-      const probabilities: Record<string, number> = {};
-
-      for (const [label, probability] of Object.entries(answer.probabilities)) {
-        if (!isProbability(probability)) {
-          throw new JevFailure(
-            "malformed",
-            `Classifier returned an invalid ${name} probability.`
-          );
-        }
-
-        probabilities[label] = probability;
-      }
-
-      if (name === "stakes") {
-        const expected = ["high", "moderate", "negligible"];
-
-        const distributionTotal = expected.reduce(
-          (sum, label) => sum + (probabilities[label] ?? 0),
-          0
-        );
-
-        if (
-          !expected.includes(answer.choice) ||
-          expected.some((label) => !Object.hasOwn(probabilities, label)) ||
-          distributionTotal <= 0 ||
-          Math.abs(distributionTotal - 1) > 0.05
-        ) {
-          throw new JevFailure(
-            "malformed",
-            "Classifier returned an incomplete stakes distribution."
-          );
-        }
-
-        if (!isProbability(answer.confidence)) {
-          throw new JevFailure(
-            "malformed",
-            "Classifier returned invalid stakes confidence."
-          );
-        }
-
-        answers.stakes = {
-          choice: answer.choice,
-          confidence: answer.confidence,
-          probabilities,
-          type: "choice",
-        };
-      } else {
-        throw new JevFailure(
-          "malformed",
-          `Classifier returned unsupported choice answer for ${name}.`
-        );
-      }
-
-      continue;
-    }
-
-    throw new JevFailure(
-      "malformed",
-      `Classifier omitted or invalidated ${name}.`
-    );
-  }
-
-  return answers;
-};
-
 const classifyWithinDeadline = async (
   ctx: JevClassifierContext,
   model: ClassifierModel<ClassifierApi>,
