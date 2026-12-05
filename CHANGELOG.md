@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [3.1.0] - 2026-12-05
+
 ### Added
 
 - Use `/skill:humanizer` to edit prose in the writer’s voice without changing its meaning. The skill runs only when called explicitly.
