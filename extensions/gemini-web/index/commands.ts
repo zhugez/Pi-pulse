@@ -2,6 +2,7 @@ import type { ExtensionAPI, ExtensionCommandContext } from '@earendil-works/pi-c
 import { PROVIDER_ID, safeWebError, type WebModel } from '../protocol.js';
 import { CookieCredentialStore, parseAnyCookieInput, readCookieImport } from '../auth.js';
 import type { GeminiWebClient } from '../client.js';
+import { emitCommandOutput } from './commands/output.js';
 
 export type GeminiWebCommandDeps = Readonly<{
   store: CookieCredentialStore;
@@ -11,22 +12,6 @@ export type GeminiWebCommandDeps = Readonly<{
   registerCurrentProvider: (models: readonly WebModel[], hasAuth: boolean) => void;
   runCommand: (ctx: ExtensionCommandContext, fn: (signal: AbortSignal) => Promise<void>) => Promise<void>;
 }>;
-
-function emitCommandOutput(
-  ctx: ExtensionCommandContext,
-  text: string,
-  type: 'info' | 'warning' | 'error' = 'info',
-): void {
-  if (ctx.hasUI) {
-    ctx.ui.notify(text, type);
-    return;
-  }
-  if (type === 'warning' || type === 'error') {
-    console.error(text);
-  } else {
-    console.log(text);
-  }
-}
 
 export function registerGeminiWebCommands(pi: ExtensionAPI, deps: GeminiWebCommandDeps): void {
   const { store, getClient, resetClient, closeClient, registerCurrentProvider, runCommand } = deps;

@@ -6,8 +6,6 @@ import { activateAccount, isAccountRotationEnabled, listAccounts, migrateLegacyA
 import { getApiKey } from "./auth/oauth.js";
 import { DEFAULT_ENDPOINT } from "./client/client.js";
 import { getLastDiagnostics } from "./diagnostics/diagnostics.js";
-import { generateAntigravityImage, parseImageCommandArgs } from "./image/image.js";
-import { executeAntigravitySearch, parseSearchCommandArgs } from "./search/search.js";
 import { applyAntigravityCatalog, getCurrentAntigravityCatalog, PROVIDER_ID, PROVIDER_NAME } from "./models/models.js";
 import { resolvedCatalog } from "./models/grouping.js";
 import { discoverAntigravityModels, hydrateAntigravityCatalog, refreshAntigravityModels } from "./models/discovery.js";
@@ -16,6 +14,7 @@ import { formatModelsList, formatUsageSummary, resolveApiKeyFromContext } from "
 import { redactSecrets, maskEmail } from "./utils/security.js";
 import { emitCommandOutput, loginAndRemember, withUsage } from "./commands/helpers.js";
 import { registerCompatApiProvider } from "./stream/compat-registration.js";
+import { registerImageAndSearchCommands } from "./commands/image-search.js";
 
 export default function (pi: ExtensionAPI): void {
   registerCompatApiProvider();
@@ -246,81 +245,5 @@ export default function (pi: ExtensionAPI): void {
     },
   });
 
-  pi.registerCommand("antigravity.image", {
-    description:
-      "Generate an image via Antigravity (usage: /antigravity.image [--ratio 16:9] <prompt>)",
-    handler: async (args, ctx) => {
-      const parsed = parseImageCommandArgs(args || "");
-      if (!parsed.prompt) {
-        emitCommandOutput(
-          ctx,
-          "Usage: /antigravity.image [--ratio 16:9] [--model gemini-3-pro-image] [--path file.png] <prompt>",
-          "warning",
-        );
-        return;
-      }
-      try {
-        const apiKey = await resolveApiKeyFromContext(ctx);
-        if (!apiKey) {
-          emitCommandOutput(
-            ctx,
-            `No Antigravity credentials. Run /login ${PROVIDER_ID} first.`,
-            "warning",
-          );
-          return;
-        }
-        if (ctx.hasUI) ctx.ui.notify("Generating Antigravity image…", "info");
-        const result = await generateAntigravityImage({
-          apiKey,
-          cwd: ctx.cwd,
-          prompt: parsed.prompt,
-          aspectRatio: parsed.aspectRatio,
-          model: parsed.model,
-          path: parsed.path,
-        });
-        emitCommandOutput(ctx, `Saved image to ${result.savedPaths.join(", ")}`);
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        emitCommandOutput(ctx, `Antigravity image failed: ${redactSecrets(msg)}`, "warning");
-      }
-    },
-  });
-
-  pi.registerCommand("antigravity.search", {
-    description:
-      "Search the web via Antigravity Grounding (usage: /antigravity.search [--thinking] [--url <url>] <query>)",
-    handler: async (args, ctx) => {
-      const parsed = parseSearchCommandArgs(args || "");
-      if (!parsed.query) {
-        emitCommandOutput(
-          ctx,
-          "Usage: /antigravity.search [--thinking] [--url <url>] <query>",
-          "warning",
-        );
-        return;
-      }
-      try {
-        const apiKey = await resolveApiKeyFromContext(ctx);
-        if (!apiKey) {
-          emitCommandOutput(
-            ctx,
-            `No Antigravity credentials. Run /login ${PROVIDER_ID} first.`,
-            "warning",
-          );
-          return;
-        }
-        if (ctx.hasUI) ctx.ui.notify("Searching Google via Antigravity Grounding…", "info");
-        const result = await executeAntigravitySearch({
-          apiKey,
-          query: parsed.query,
-          urls: parsed.urls,
-          thinking: parsed.thinking,
-        });
-        emitCommandOutput(ctx, result);
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        emitCommandOutput(ctx, `Antigravity search failed: ${redactSecrets(msg)}`, "warning");
-      }
-    },
-  });
+  registerImageAndSearchCommands(pi);
 }
