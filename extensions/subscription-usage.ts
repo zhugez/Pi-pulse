@@ -39,7 +39,6 @@
  * The direct Codex endpoint requires a browser User-Agent to pass Cloudflare.
  */
 
-import fs from "node:fs";
 import { type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import {
@@ -64,6 +63,7 @@ import { renderModelHealth, renderSessionTelemetry } from "./subscription-usage/
 import { freshState, nextDelay, safeModel, safeUi } from "./subscription-usage/session-state.ts";
 import { createModelHealth } from "./subscription-usage/model-health.ts";
 import { createTelemetryDock } from "./subscription-usage/telemetry-dock.ts";
+import { createDiskCacheWatcher } from "./subscription-usage/disk-cache-watcher.ts";
 import type { ModelHealth, SessionTelemetry } from "./subscription-usage/telemetry.ts";
 export { renderModelHealth, renderSessionTelemetry };
 export type { SessionTelemetry };
@@ -208,8 +208,6 @@ export default function (pi: ExtensionAPI) {
 	}
 
 
-	let cacheSyncTimer: ReturnType<typeof setTimeout> | undefined;
-	let cacheWatcherActive = false;
 
 	async function syncFromDisk(): Promise<void> {
 		const ctx = currentCtx;
@@ -241,50 +239,8 @@ export default function (pi: ExtensionAPI) {
 		}
 	}
 
-	function scheduleDiskSync(): void {
-		if (cacheSyncTimer) return;
-		cacheSyncTimer = setTimeout(() => {
-			cacheSyncTimer = undefined;
-			void (async () => {
-				try {
-					await syncFromDisk();
-				} catch (error) {
-					console.error("[subscription-usage] cache sync failed:", error);
-				}
-			})();
-		}, 100);
-		cacheSyncTimer.unref?.();
-	}
-
-	function onDiskCacheChange(curr: fs.Stats, prev: fs.Stats): void {
-		if (curr.mtimeMs !== prev.mtimeMs) scheduleDiskSync();
-	}
-
-	function startDiskCacheWatcher(): void {
-		if (cacheWatcherActive) return;
-		try {
-			fs.watchFile(
-				CACHE_PATH,
-				{ interval: 1000, persistent: false },
-				onDiskCacheChange,
-			);
-			cacheWatcherActive = true;
-		} catch {
-			// Ignore watch error if the cache path is not accessible yet.
-		}
-	}
-
-	function stopDiskCacheWatcher(): void {
-		if (!cacheWatcherActive) return;
-		try {
-			fs.unwatchFile(CACHE_PATH, onDiskCacheChange);
-		} catch {
-			// Ignore unwatch failure during shutdown.
-		}
-		cacheWatcherActive = false;
-		if (cacheSyncTimer) clearTimeout(cacheSyncTimer);
-		cacheSyncTimer = undefined;
-	}
+	const diskCacheWatcher = createDiskCacheWatcher(CACHE_PATH, syncFromDisk);
+	const { startDiskCacheWatcher, stopDiskCacheWatcher } = diskCacheWatcher;
 
 
 	// `hard` (manual /usage refresh) also bypasses the MIN_FETCH_GAP_MS
@@ -801,10 +757,7 @@ export default function (pi: ExtensionAPI) {
 		renderTelemetry(ctx);
 		clearHealth(ctx);
 		stopDiskCacheWatcher();
-		if (cacheSyncTimer) {
-			clearTimeout(cacheSyncTimer);
-			cacheSyncTimer = undefined;
-		}
+		diskCacheWatcher.clearPendingSync();
 		for (const c of cfgs) clear(ctx, c.id);
 		currentCtx = undefined;
 	});
