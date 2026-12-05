@@ -1,183 +1,19 @@
-import {
-  createAssistantMessageEventStream,
-  type AssistantMessage,
-  type AssistantMessageEvent,
-  type Model,
-  type OAuthAuth,
-  type OAuthCredential,
-  type Provider,
-  type SimpleStreamOptions,
-  type StreamOptions,
-  type TranscriptContext,
-} from '@earendil-works/pi-ai';
+import { createAssistantMessageEventStream, type AssistantMessage, type AssistantMessageEvent, type Model, type OAuthAuth, type OAuthCredential, type Provider, type SimpleStreamOptions, type StreamOptions, type TranscriptContext } from '@earendil-works/pi-ai';
 import { builtinProviders } from '@earendil-works/pi-ai/providers/all';
-
 import { AccountStore, accountIdentity, PoolError, type Account } from './store.ts';
+import { PROVIDER_ID } from './provider/constants.ts';
+import { emptyMessage, meaningful, snapshotEvent, snapshotMessage } from './provider/messages.ts';
+import { type ErrorEnvelope, cooldownUntil, quotaError, readErrorBody, readErrorFields } from './provider/errors.ts';
 
-export const PROVIDER_ID = 'codex-pool';
-const COOLDOWN_MS = 60_000;
+export { PROVIDER_ID } from './provider/constants.ts';
+export { cooldownUntil } from './provider/errors.ts';
+
 const marker = (): OAuthCredential => ({
   type: 'oauth',
   access: 'codex-pool-managed',
   refresh: 'codex-pool-managed',
   expires: 8_640_000_000_000_000,
 });
-
-function emptyMessage(model: Model<string>): AssistantMessage {
-  return {
-    role: 'assistant',
-    provider: PROVIDER_ID,
-    api: model.api,
-    model: model.id,
-    timestamp: Date.now(),
-    content: [],
-    stopReason: 'pending',
-    usage: {
-      input: 0,
-      output: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-      totalTokens: 0,
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-    },
-  };
-}
-
-function meaningful(event: AssistantMessageEvent): boolean {
-  if (event.type.startsWith('toolcall_')) return true;
-  if ((event.type === 'text_delta' || event.type === 'thinking_delta') && event.delta.length > 0) return true;
-  if ((event.type === 'text_end' || event.type === 'thinking_end') && event.content.length > 0) return true;
-  const message = 'partial' in event ? event.partial : event.type === 'error' ? event.error : undefined;
-  return !!message?.content.some(
-    (block) =>
-      block.type === 'toolCall' ||
-      (block.type === 'text' ? block.text.length > 0 : block.type === 'thinking' && block.thinking.length > 0),
-  );
-}
-
-function snapshotMessage(
-  message: AssistantMessage,
-  previous?: AssistantMessage,
-  changedIndex?: number,
-): AssistantMessage {
-  const { content, ...metadata } = message;
-  const clone: AssistantMessage = {
-    ...structuredClone(metadata),
-    content: content.map((block, index) => {
-      if (changedIndex !== undefined && index !== changedIndex && previous?.content[index])
-        return previous.content[index];
-      const {
-        partialJson: _partialJson,
-        customInput: _customInput,
-        ...clean
-      } = block as typeof block & { partialJson?: unknown; customInput?: unknown };
-      return structuredClone(clean);
-    }),
-  };
-  clone.provider = PROVIDER_ID;
-  delete clone.errorMessage;
-  delete clone.diagnostics;
-  return clone;
-}
-
-function snapshotEvent(event: AssistantMessageEvent, previous?: AssistantMessage): AssistantMessageEvent {
-  if ('partial' in event) {
-    const snap: AssistantMessageEvent = {
-      ...event,
-      partial: snapshotMessage(event.partial, previous, 'contentIndex' in event ? event.contentIndex : undefined),
-    };
-    if (event.type === 'toolcall_end') {
-      (snap as { toolCall: unknown }).toolCall = snap.partial.content[event.contentIndex];
-    }
-    return snap;
-  }
-  if (event.type === 'done') {
-    const message = snapshotMessage(event.message);
-    message.stopReason = event.message.stopReason;
-    return { ...event, message };
-  }
-  return event;
-}
-
-function quotaError(message: string): boolean {
-  return /\b(?:usage_limit_reached|usage_not_included|rate_limit_exceeded|server_is_overloaded|slow_down)\b/i.test(message);
-}
-
-export function cooldownUntil(headers: Headers, resetAt?: number, now = Date.now()): number {
-  const deadlines: number[] = [];
-  const millis = Number(headers.get('retry-after-ms'));
-  if (headers.has('retry-after-ms') && Number.isFinite(millis) && millis >= 0) deadlines.push(now + millis);
-  const retry = headers.get('retry-after');
-  if (retry !== null) {
-    const seconds = Number(retry);
-    const deadline = Number.isFinite(seconds) && seconds >= 0 ? now + seconds * 1000 : Date.parse(retry);
-    if (Number.isFinite(deadline)) deadlines.push(deadline);
-  }
-  if (resetAt !== undefined && Number.isFinite(resetAt)) deadlines.push(resetAt * 1000);
-  // Past/zero reset hints still need a small cooldown to avoid hot loops.
-  return Math.max(now + 1000, ...(deadlines.length ? deadlines : [now + COOLDOWN_MS]));
-}
-
-// Bound error bodies independently of the SDK's header/stream idle timeout.
-async function readErrorBody(response: Response, signal?: AbortSignal): Promise<string> {
-  if (!response.body) return '';
-  const reader = response.body.getReader();
-  const guard = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(15_000)]);
-  let rejectAbort: (error: unknown) => void = () => {};
-  const aborted = new Promise<never>((_resolve, reject) => {
-    rejectAbort = reject;
-  });
-  const onAbort = () => rejectAbort(new Error('Codex error body cancelled'));
-  guard.addEventListener('abort', onAbort, { once: true });
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    guard.throwIfAborted();
-    while (size < 16_384) {
-      const next = await Promise.race([reader.read(), aborted]);
-      if (next.done) break;
-      const chunk = next.value.subarray(0, 16_384 - size);
-      chunks.push(chunk);
-      size += chunk.length;
-    }
-    return Buffer.concat(chunks).toString('utf8');
-  } finally {
-    guard.removeEventListener('abort', onAbort);
-    void reader.cancel().catch(() => {});
-  }
-}
-
-// native is injectable only at the SDK boundary: tests exercise registration,
-// Models auth resolution and the real Codex HTTP/SSE adapter without credentials.
-type ErrorEnvelope = {
-  error?: { code?: unknown; type?: unknown; message?: unknown; resets_at?: unknown };
-  type?: unknown;
-  code?: unknown;
-  message?: unknown;
-  resets_at?: unknown;
-  response?: { error?: { code?: unknown; type?: unknown; message?: unknown; resets_at?: unknown } };
-};
-
-/**
- * The SSE error event and the HTTP error body carry the same fields, only in
- * different envelopes: an event may name itself `type: "error"` and carry a
- * top-level `message`, a body nests everything under `error`.
- */
-function readErrorFields(
-  raw: ErrorEnvelope,
-  currentCode: string,
-  envelope: boolean,
-): { code: string; resetAt?: number } {
-  const error = raw.error ?? raw.response?.error;
-  let code = currentCode;
-  const rawCode = error?.code ?? error?.type ?? (envelope && raw.type === 'error' ? raw.code : undefined);
-  if (typeof rawCode === 'string') code = rawCode;
-  const resetValue = error?.resets_at ?? raw.resets_at;
-  const resetAt = typeof resetValue === 'number' ? resetValue : undefined;
-  const message = error?.message ?? (envelope && typeof raw.message === 'string' ? raw.message : undefined);
-  if (typeof message === 'string' && quotaError(message) && !code) code = message;
-  return resetAt === undefined ? { code } : { code, resetAt };
-}
 
 export function createCodexPool(
   store: AccountStore,

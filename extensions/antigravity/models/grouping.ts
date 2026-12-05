@@ -1,18 +1,22 @@
 import type { ProviderModelConfig as PiModelConfig } from "@earendil-works/pi-coding-agent";
-
-/** Antigravity only registers chat models; narrow the pi 1.4 union so reasoning/thinkingLevelMap/maxTokens are addressable. */
-type ProviderModelConfig = Extract<PiModelConfig, { reasoning: boolean }>;
 import { ThinkingEffort } from "../types/enums.js";
 import type { AntigravityRouting, ModelInfoRaw } from "../types/types.js";
+import { displayFamily, levelFromDisplayName, modelDisplayName, parseThinkingSuffix } from "./grouping/levels.js";
+import { comparePublicModels, familyTemplate, publicModelName } from "./grouping/naming.js";
+
+export { humanizePublicId } from "./grouping/naming.js";
+
+/** Antigravity only registers chat models; narrow the pi 1.4 union so reasoning/thinkingLevelMap/maxTokens are addressable. */
+export type ProviderModelConfig = Extract<PiModelConfig, { reasoning: boolean }>;
 
 export type AntigravityCatalog = {
   models: ProviderModelConfig[];
   routing: Record<string, AntigravityRouting>;
 };
 
-type ThinkingLevel = ThinkingEffort;
+export type ThinkingLevel = ThinkingEffort;
 
-type RuntimeGroup = {
+export type RuntimeGroup = {
   publicId: string;
   variants: Partial<Record<ThinkingLevel, string>>;
   unsuffixed?: string;
@@ -22,27 +26,6 @@ type RuntimeGroup = {
   supportsImages?: boolean;
 };
 
-const THINKING_SUFFIXES: Array<{ suffix: string; level: ThinkingLevel }> = [
-  { suffix: "extra-low", level: ThinkingEffort.Low },
-  { suffix: "extra-high", level: ThinkingEffort.Xhigh },
-  { suffix: "thinking", level: ThinkingEffort.High },
-  { suffix: "minimal", level: ThinkingEffort.Minimal },
-  { suffix: "medium", level: ThinkingEffort.Medium },
-  { suffix: "high", level: ThinkingEffort.High },
-  { suffix: "low", level: ThinkingEffort.Low },
-];
-
-const DISPLAY_LEVELS: Array<{ pattern: RegExp; level: ThinkingLevel }> = [
-  { pattern: /\(\s*extra\s*low\s*\)/i, level: ThinkingEffort.Low },
-  { pattern: /\(\s*extra\s*high\s*\)/i, level: ThinkingEffort.Xhigh },
-  { pattern: /\(\s*thinking\s*\)/i, level: ThinkingEffort.High },
-  { pattern: /\(\s*minimal\s*\)/i, level: ThinkingEffort.Minimal },
-  { pattern: /\(\s*medium\s*\)/i, level: ThinkingEffort.Medium },
-  { pattern: /\(\s*high\s*\)/i, level: ThinkingEffort.High },
-  { pattern: /\(\s*low\s*\)/i, level: ThinkingEffort.Low },
-];
-
-/** Known backend aliases whose runtime IDs do not share a thinking suffix with the public family. */
 const RUNTIME_ALIASES: Record<string, { publicId: string; level: ThinkingLevel }> = {
   "gemini-3-flash-agent": { publicId: "gemini-3.5-flash", level: ThinkingEffort.High },
   "gemini-pro-agent": { publicId: "gemini-3.1-pro", level: ThinkingEffort.High },
@@ -188,42 +171,6 @@ function mergeAgentSingletons(groups: Map<string, RuntimeGroup>): void {
   }
 }
 
-function parseThinkingSuffix(
-  runtimeId: string,
-): { baseId: string; level: ThinkingLevel } | undefined {
-  const lower = runtimeId.toLowerCase();
-  for (const { suffix, level } of THINKING_SUFFIXES) {
-    if (lower.endsWith(`-${suffix}`)) {
-      return { baseId: runtimeId.slice(0, -(suffix.length + 1)), level };
-    }
-  }
-  return undefined;
-}
-
-function levelFromDisplayName(displayName: string | undefined): ThinkingLevel | undefined {
-  if (!displayName) return undefined;
-  for (const { pattern, level } of DISPLAY_LEVELS) {
-    if (pattern.test(displayName)) return level;
-  }
-  return undefined;
-}
-
-function modelDisplayName(info: ModelInfoRaw | undefined): string | undefined {
-  if (!info) return undefined;
-  if (typeof info.displayName === "string" && info.displayName) return info.displayName;
-  if (typeof info.label === "string" && info.label) return info.label;
-  if (typeof info.modelName === "string" && info.modelName) return info.modelName;
-  return undefined;
-}
-
-function displayFamily(displayName: string | undefined): string | undefined {
-  if (!displayName) return undefined;
-  return displayName
-    .replace(/\s*\((?:extra\s*low|extra\s*high|low|medium|high|minimal|thinking)\)\s*$/i, "")
-    .trim()
-    .toLowerCase();
-}
-
 function synthesizeModel(
   group: RuntimeGroup,
   fallbackModels: ProviderModelConfig[],
@@ -333,96 +280,4 @@ function thinkingLevelMapFromLevels(levels: Set<string>): ProviderModelConfig["t
   }
   if (levels.size === 0) map.high = "high";
   return map;
-}
-
-function familyTemplate(
-  publicId: string,
-  fallbackModels: ProviderModelConfig[],
-): ProviderModelConfig | undefined {
-  if (/^gemini-.*-flash/i.test(publicId)) {
-    return fallbackModels.find((model) => /^gemini-.*-flash/i.test(model.id));
-  }
-  if (/^gemini-.*-pro/i.test(publicId)) {
-    return fallbackModels.find((model) => /^gemini-.*-pro/i.test(model.id));
-  }
-  if (publicId.startsWith("claude-opus")) {
-    return fallbackModels.find((model) => model.id.startsWith("claude-opus"));
-  }
-  if (publicId.startsWith("claude-")) {
-    return (
-      fallbackModels.find((model) => model.id.startsWith("claude-sonnet")) ??
-      fallbackModels.find((model) => model.id.startsWith("claude-"))
-    );
-  }
-  if (publicId.startsWith("gpt-oss")) {
-    return fallbackModels.find((model) => model.id.startsWith("gpt-oss"));
-  }
-  if (publicId.startsWith("gemini-")) {
-    return fallbackModels.find((model) => model.id.startsWith("gemini-"));
-  }
-  return undefined;
-}
-
-function publicModelName(group: RuntimeGroup): string {
-  const family = group.displayNames.map((name) => displayFamily(name)).find(Boolean);
-  if (family) {
-    return `${titleCase(family)} (Antigravity)`;
-  }
-  return `${humanizePublicId(group.publicId)} (Antigravity)`;
-}
-
-function titleCase(value: string): string {
-  return value.replace(/\b([a-z])/g, (char) => char.toUpperCase());
-}
-
-export function humanizePublicId(id: string): string {
-  const tokens = id.split("-");
-  const words: string[] = [];
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i];
-    if (!token) continue;
-    const next = tokens[i + 1];
-    if (token === "gpt" && next === "oss") {
-      words.push("GPT-OSS");
-      i++;
-      continue;
-    }
-    if (/^\d+$/.test(token) && next && /^\d+$/.test(next)) {
-      words.push(`${token}.${next}`);
-      i++;
-      continue;
-    }
-    if (/^\d/.test(token)) {
-      words.push(token.toUpperCase());
-      continue;
-    }
-    words.push(token.charAt(0).toUpperCase() + token.slice(1));
-  }
-  return words.join(" ");
-}
-
-function parseGeminiVersion(id: string): number {
-  const match = id.match(/^gemini-(\d+)(?:\.(\d+))?/i);
-  if (!match) return 0;
-  return Number(match[1]) * 1000 + Number(match[2] || 0);
-}
-
-function comparePublicModels(a: ProviderModelConfig, b: ProviderModelConfig): number {
-  const rankA = modelRank(a.id);
-  const rankB = modelRank(b.id);
-  if (rankA[0] !== rankB[0]) return rankA[0] - rankB[0];
-  if (rankA[1] !== rankB[1]) return rankA[1] - rankB[1];
-  return a.id.localeCompare(b.id);
-}
-
-function modelRank(id: string): [number, number] {
-  const version = parseGeminiVersion(id);
-  if (/^gemini-.*flash/i.test(id) && !/pro/i.test(id)) return [0, -version];
-  if (id.startsWith("claude-opus")) return [1, 0];
-  if (id.startsWith("claude-sonnet")) return [2, 0];
-  if (id.startsWith("claude-")) return [3, 0];
-  if (/^gemini-.*pro/i.test(id)) return [4, -version];
-  if (id.startsWith("gemini-")) return [5, -version];
-  if (id.startsWith("gpt-oss")) return [6, 0];
-  return [7, 0];
 }

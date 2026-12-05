@@ -39,7 +39,6 @@
  * The direct Codex endpoint requires a browser User-Agent to pass Cloudflare.
  */
 
-import fs from "node:fs";
 import { type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import {
@@ -47,20 +46,24 @@ import {
 	normalizeUsageData,
 	type UsageData,
 } from "./subscription-usage/data.ts";
-import { MissingCredentialError, INTERVAL_MS, COOLDOWN_MS, MIN_FETCH_GAP_MS, ERROR_BACKOFF_BASE_MS, ERROR_BACKOFF_CAP_MS, RESET_CATCH_DELAY_MS, usageCachePath, usageDiskCache, USAGE_STYLES, USAGE_MODES, normalizeUsageStyle, normalizeUsageMode, normalizePrefs, loadPrefs, savePrefs } from "./subscription-usage/core.ts";
+import { MissingCredentialError, COOLDOWN_MS, MIN_FETCH_GAP_MS, usageCachePath, usageDiskCache, USAGE_STYLES, USAGE_MODES, normalizeUsageStyle, normalizeUsageMode, normalizePrefs, loadPrefs, savePrefs } from "./subscription-usage/core.ts";
 import type { UsageStyle, UsageMode, UsagePrefs, ProviderCfg, RefreshOutcome, RefreshResult, StatusCtx, ProviderState } from "./subscription-usage/core.ts";
 import { cap, resetLabel, ctp, isColorTheme, dockLabel } from "./subscription-usage/labels.ts";
 import { bar, windowSegment, detailBar, fetchAgeLabel, formatBalance } from "./subscription-usage/bars.ts";
 import { formatUsageDetails } from "./subscription-usage/usage-render.ts";
-import { jitter, DEEPSEEK_PEAK_WINDOWS, isDeepSeekPeakDay, formatLocalTimeRange, formatDeepSeekPeakWindows, getDeepSeekPeakInfo, usesDeepSeekPeakPricing, deepSeekPeakTag, earliestReset } from "./subscription-usage/timing.ts";
+import { DEEPSEEK_PEAK_WINDOWS, isDeepSeekPeakDay, formatLocalTimeRange, formatDeepSeekPeakWindows, getDeepSeekPeakInfo, usesDeepSeekPeakPricing, deepSeekPeakTag, earliestReset } from "./subscription-usage/timing.ts";
 import type { DeepSeekPeakInfo } from "./subscription-usage/timing.ts";
-import { anySignal, opencodeCfg, deepseekCfg, codexWindowKey, parseCodexUsage, codexCfg } from "./subscription-usage/providers-core.ts";
+import { opencodeCfg, deepseekCfg, codexWindowKey, parseCodexUsage, codexCfg } from "./subscription-usage/providers-core.ts";
 import type { RateLimitWindowSnapshot, CodexUsageResponse } from "./subscription-usage/providers-core.ts";
 import { hmsCfg, xingchiapiCfg, codexPoolCfg, renderCodexPoolFooter, parseCodexLbUsage, codexLbUsageUrl, createCodexLbCfg } from "./subscription-usage/providers-proxy.ts";
 import { antigravityEndpointCandidates } from "./subscription-usage/antigravity-token.ts";
 import { antigravityCfg } from "./subscription-usage/antigravity-usage.ts";
 import { claudeCliCfg, usageProviderCfgs, resolveRefreshTargets, formatRefreshNotice } from "./subscription-usage/registry.ts";
 import { renderModelHealth, renderSessionTelemetry } from "./subscription-usage/telemetry.ts";
+import { freshState, nextDelay, safeModel, safeUi } from "./subscription-usage/session-state.ts";
+import { createModelHealth } from "./subscription-usage/model-health.ts";
+import { createTelemetryDock } from "./subscription-usage/telemetry-dock.ts";
+import { createDiskCacheWatcher } from "./subscription-usage/disk-cache-watcher.ts";
 import type { ModelHealth, SessionTelemetry } from "./subscription-usage/telemetry.ts";
 export { renderModelHealth, renderSessionTelemetry };
 export type { SessionTelemetry };
@@ -89,97 +92,21 @@ export default function (pi: ExtensionAPI) {
 	const cache = new Map<string, ProviderState>();
 	let currentCtx: StatusCtx | undefined;
 	let selectedPoolAccount: string | undefined;
-	let checkAbort: AbortController | undefined;
-	let healthTimer: ReturnType<typeof setTimeout> | undefined;
-	let checkGeneration = 0;
 	const health = new Map<string, ModelHealth>();
-	const healthKey = (model: NonNullable<StatusCtx["model"]>) => `${model.provider}/${model.id}`;
-	function healthLines(): string[] {
-		if (!health.size) return [];
-		const label = (value: string) => value.replace(/\p{Cc}/gu, " ").slice(0, 140);
-		return [`Model checks · ${health.size} models · auto 60s after each sweep · may use credits`,
-			...[...health].map(([key, result]) => `${label(key)}: ${result.ok === undefined ? "checking…" : result.ok ? "OK" : "failed (no usable response)"}` +
-				(result.checkedAt !== undefined ? ` · ${result.elapsed}ms · ${Math.max(0, Math.floor((Date.now() - result.checkedAt) / 1000))}s ago` : ""))];
-	}
-	function renderHealth(ctx: StatusCtx) {
-		renderTelemetry(ctx);
-	}
-	function clearHealth(ctx: StatusCtx) {
-		checkGeneration++;
-		clearTimeout(healthTimer);
-		healthTimer = undefined;
-		checkAbort?.abort();
-		checkAbort = undefined;
-		if (!health.size) return;
-		health.clear();
-		renderTelemetry(ctx);
-	}
-	async function probeModels(ctx: StatusCtx, models: NonNullable<StatusCtx["model"]>[]) {
-		if (checkAbort || mode === "off" || !models.length) return;
-		clearTimeout(healthTimer);
-		healthTimer = undefined;
-		const generation = checkGeneration;
-		const controller = new AbortController();
-		checkAbort = controller;
-		for (const model of models) if (!health.has(healthKey(model))) health.set(healthKey(model), {});
-		renderHealth(ctx);
-		let index = 0;
-		// Two workers bound request concurrency. The next sweep starts only after this one settles.
-		const worker = async () => {
-			while (index < models.length && !controller.signal.aborted) {
-				const model = models[index++];
-				const started = Date.now();
-				const request = new AbortController();
-				const signal = anySignal(controller.signal, request.signal);
-				let timer: ReturnType<typeof setTimeout> | undefined;
-				let rejectCancelled!: () => void;
-				const cancelled = new Promise<never>((_resolve, reject) => {
-					rejectCancelled = () => reject(new Error("Model check cancelled"));
-					controller.signal.addEventListener("abort", rejectCancelled, { once: true });
-					timer = setTimeout(() => { request.abort(); reject(new Error("Model check timed out")); }, 30_000);
-				});
-				let ok = false;
-				try {
-					const result = await Promise.race([ctx.modelRegistry!.streamSimple(model, {
-						messages: [{ role: "user", content: "Reply OK.", timestamp: Date.now() }],
-					}, { maxTokens: 64, signal }).result(), cancelled]);
-					ok = !signal.aborted && ["stop", "length"].includes(result.stopReason) &&
-						result.content.some((part) => part.type === "text" && part.text.trim().length > 0);
-				} catch { /* Never display provider error bodies or credentials. */ }
-				finally {
-					clearTimeout(timer);
-					controller.signal.removeEventListener("abort", rejectCancelled);
-				}
-				if (generation !== checkGeneration || controller.signal.aborted) return;
-				health.set(healthKey(model), { ok, elapsed: Date.now() - started, checkedAt: Date.now() });
-				renderHealth(currentCtx ?? ctx);
-			}
-		};
-		try { await Promise.all([worker(), worker()]); }
-		finally {
-			if (checkAbort === controller) checkAbort = undefined;
-			if (generation === checkGeneration && !controller.signal.aborted) {
-				healthTimer = setTimeout(() => { healthTimer = undefined; if (currentCtx) startHealth(currentCtx); }, 60_000);
-				healthTimer.unref?.();
-			}
-		}
-	}
-	function startHealth(ctx: StatusCtx) {
-		if (mode === "off" || checkAbort || healthTimer) return;
-		const all = ctx.modelRegistry?.getAll?.() ?? [];
-		const models = [...new Map(all.filter((model) => ["hms", "xingchiapi"].includes(model.provider))
-			.map((model) => [healthKey(model), model])).values()];
-		const keys = new Set(models.map(healthKey));
-		for (const key of health.keys()) if (!keys.has(key)) health.delete(key);
-		void probeModels(ctx, models);
-	}
+	const modelHealth = createModelHealth({
+		health,
+		getMode: () => mode,
+		getCurrentCtx: () => currentCtx,
+		renderTelemetry: (ctx) => renderTelemetry(ctx),
+	});
+	const { healthLines, clearHealth, startHealth } = modelHealth;
 	async function checkModel(ctx: UsageCmdCtx) {
 		const model = safeModel(ctx);
 		if (!model || !["hms", "xingchiapi"].includes(model.provider)) {
 			ctx.ui.notify("Model checks support the active HMS or xingchiapi model only.", "warning"); return;
 		}
-		if (checkAbort) { ctx.ui.notify("Automatic model checks are running; see the live status.", "info"); return; }
-		await probeModels(ctx, [model]);
+		if (modelHealth.isChecking()) { ctx.ui.notify("Automatic model checks are running; see the live status.", "info"); return; }
+		await modelHealth.probeModels(ctx, [model]);
 		ctx.ui.notify(healthLines().join("\n"), "info");
 	}
 	const onPoolAccountSelected = (event: unknown) => {
@@ -207,77 +134,13 @@ export default function (pi: ExtensionAPI) {
 		.map(createCodexLbCfg)];
 	let mode: UsageMode = prefs.mode;
 
-	let compactTelemetry: { scope: string; data: NonNullable<SessionTelemetry["compact"]> } | undefined;
-	let fastTelemetry: { scope: string; data: NonNullable<SessionTelemetry["fast"]> } | undefined;
-	let telemetryOwned = false;
-	let dockVisible = false;
-	let unsubscribeTelemetry: (() => void) | undefined;
-	function telemetryScope(ctx: StatusCtx): string {
-		const model = safeModel(ctx);
-		return `${ctx.sessionManager?.getSessionId?.() ?? ""}:${model?.provider ?? ""}/${model?.id ?? ""}`;
-	}
-	function announceTelemetry(available: boolean): void {
-		if (telemetryOwned === available) return;
-		telemetryOwned = available;
-		pi.events?.emit("pi-pulse:telemetry-dock:v1", { available });
-	}
-	function renderTelemetry(ctx: StatusCtx | undefined = currentCtx): void {
-		if (!ctx) return;
-		const ui = ctx.ui;
-		const scope = telemetryScope(ctx);
-		const state: SessionTelemetry = {
-			compact: compactTelemetry?.scope === scope ? compactTelemetry.data : undefined,
-			fast: fastTelemetry?.scope === scope ? fastTelemetry.data : undefined,
-		};
-		try {
-			if (mode === "off" || (!health.size && !state.compact && !state.fast)) {
-				if (dockVisible) {
-					ui.setWidget?.("usage-model-health", undefined, { placement: "belowEditor" });
-					ui.setStatus("usage-model-health", undefined);
-					dockVisible = false;
-				}
-				announceTelemetry(false);
-				return;
-			}
-			if (!ui.setWidget) {
-				ui.setStatus("usage-model-health", health.size ? renderModelHealth(health, ui.theme, 1000).join(" ") : undefined);
-				dockVisible = !!health.size;
-				announceTelemetry(false);
-				return;
-			}
-			ui.setStatus("usage-model-health", undefined);
-			ui.setWidget("usage-model-health", (_tui, theme) => ({
-				invalidate() {},
-				render: (width: number) => mode !== "off" ? renderModelHealth(health, theme, width, state) : [],
-			}), { placement: "belowEditor" });
-			dockVisible = true;
-			announceTelemetry(!!(state.compact || state.fast));
-		} catch {
-			announceTelemetry(false);
-		}
-	}
-	function subscribeTelemetry(): void {
-		unsubscribeTelemetry?.();
-		unsubscribeTelemetry = pi.events?.on("pi-pulse:telemetry:v1", (value: unknown) => {
-			const event = asRecord(value);
-			if (!event || typeof event.scope !== "string") return;
-			if (event.kind === "compact") {
-				if (event.data == null) compactTelemetry = undefined;
-				else {
-					const data = asRecord(event.data);
-					if (!data || (data.tokens !== null && (typeof data.tokens !== "number" || !Number.isFinite(data.tokens) || data.tokens < 0))
-						|| typeof data.limit !== "number" || !Number.isFinite(data.limit) || data.limit <= 0
-						|| typeof data.contextWindow !== "number" || !Number.isFinite(data.contextWindow) || data.contextWindow < data.limit) return;
-					compactTelemetry = { scope: event.scope, data: { tokens: data.tokens, limit: data.limit, contextWindow: data.contextWindow } };
-				}
-			} else if (event.kind === "fast") {
-				if (event.data == null) fastTelemetry = undefined;
-				else if (event.data === "on" || event.data === "off" || event.data === "n/a") fastTelemetry = { scope: event.scope, data: event.data };
-				else return;
-			} else return;
-			renderTelemetry();
-		});
-	}
+	const telemetryDock = createTelemetryDock({
+		pi,
+		health,
+		getMode: () => mode,
+		getCurrentCtx: () => currentCtx,
+	});
+	const { renderTelemetry, subscribeTelemetry } = telemetryDock;
 	subscribeTelemetry();
 
 	function renderUi(
@@ -344,23 +207,7 @@ export default function (pi: ExtensionAPI) {
 		return (cfg.id === "codex-pool" ? renderCodexPoolFooter(data, ui.theme, selectedPoolAccount, mode) : cfg.render(data, ui.theme, modelId, mode)) || `${cfg.id}: no data`;
 	}
 
-	function freshState(): ProviderState {
-		return {
-			lastFetch: 0,
-			lastAttempt: 0,
-			lastText: undefined,
-			lastData: undefined,
-			failStreak: 0,
-			timer: undefined,
-			timerDeadline: undefined,
-			inFlight: undefined,
-			requestId: 0,
-			abortController: undefined,
-		};
-	}
 
-	let cacheSyncTimer: ReturnType<typeof setTimeout> | undefined;
-	let cacheWatcherActive = false;
 
 	async function syncFromDisk(): Promise<void> {
 		const ctx = currentCtx;
@@ -392,114 +239,9 @@ export default function (pi: ExtensionAPI) {
 		}
 	}
 
-	function scheduleDiskSync(): void {
-		if (cacheSyncTimer) return;
-		cacheSyncTimer = setTimeout(() => {
-			cacheSyncTimer = undefined;
-			void (async () => {
-				try {
-					await syncFromDisk();
-				} catch (error) {
-					console.error("[subscription-usage] cache sync failed:", error);
-				}
-			})();
-		}, 100);
-		cacheSyncTimer.unref?.();
-	}
+	const diskCacheWatcher = createDiskCacheWatcher(CACHE_PATH, syncFromDisk);
+	const { startDiskCacheWatcher, stopDiskCacheWatcher } = diskCacheWatcher;
 
-	function onDiskCacheChange(curr: fs.Stats, prev: fs.Stats): void {
-		if (curr.mtimeMs !== prev.mtimeMs) scheduleDiskSync();
-	}
-
-	function startDiskCacheWatcher(): void {
-		if (cacheWatcherActive) return;
-		try {
-			fs.watchFile(
-				CACHE_PATH,
-				{ interval: 1000, persistent: false },
-				onDiskCacheChange,
-			);
-			cacheWatcherActive = true;
-		} catch {
-			// Ignore watch error if the cache path is not accessible yet.
-		}
-	}
-
-	function stopDiskCacheWatcher(): void {
-		if (!cacheWatcherActive) return;
-		try {
-			fs.unwatchFile(CACHE_PATH, onDiskCacheChange);
-		} catch {
-			// Ignore unwatch failure during shutdown.
-		}
-		cacheWatcherActive = false;
-		if (cacheSyncTimer) clearTimeout(cacheSyncTimer);
-		cacheSyncTimer = undefined;
-	}
-
-	/**
-	 * Return ctx.ui, or undefined when the session ctx is stale — i.e. the
-	 * session was replaced or reloaded while we were awaiting a fetch. UI
-	 * writes are dropped silently in that case instead of throwing the
-	 * "extension ctx is stale" error (which used to escape as an
-	 * uncaughtException and kill pi).
-	 */
-	function safeUi(ctx: StatusCtx): StatusCtx["ui"] | undefined {
-		try {
-			const ui = ctx.ui;
-			void ui.theme;
-			return ui;
-		} catch {
-			return undefined;
-		}
-	}
-
-	function safeModel(ctx: StatusCtx): StatusCtx["model"] | undefined {
-		try {
-			const model = ctx.model;
-			if (model) {
-				void model.provider;
-				void model.id;
-			}
-			return model;
-		} catch {
-			return undefined;
-		}
-	}
-
-	/**
-	 * Next delay until the next fetch: exponential backoff while the API is
-	 * failing; otherwise wake right after the nearest reset flips, or fall
-	 * back to the idle interval.
-	 */
-	function nextDelay(
-		state: ProviderState,
-		now: number,
-		modelId?: string,
-		providerId?: string,
-	): number {
-		if (state.failStreak > 0) {
-			const backoff = Math.min(
-				ERROR_BACKOFF_BASE_MS * 2 ** (state.failStreak - 1),
-				ERROR_BACKOFF_CAP_MS,
-			);
-			return jitter(backoff);
-		}
-		const reset = earliestReset(state.lastData, modelId, providerId, now);
-		if (reset !== undefined) {
-			const dt = reset - now;
-			if (dt <= 0) {
-				if (state.lastFetch >= reset) {
-					return jitter(INTERVAL_MS);
-				}
-				return jitter(Math.min(COOLDOWN_MS, INTERVAL_MS));
-			}
-			if (dt < INTERVAL_MS + RESET_CATCH_DELAY_MS) {
-				return Math.max(dt + RESET_CATCH_DELAY_MS, MIN_FETCH_GAP_MS);
-			}
-		}
-		return jitter(INTERVAL_MS);
-	}
 
 	// `hard` (manual /usage refresh) also bypasses the MIN_FETCH_GAP_MS
 	// burst guard, so one keystroke always performs a live provider request.
@@ -994,8 +736,7 @@ export default function (pi: ExtensionAPI) {
 	});
 	pi.on("session_start", async (_event, ctx) => {
 		subscribeTelemetry();
-		compactTelemetry = undefined;
-		fastTelemetry = undefined;
+		telemetryDock.clearTelemetryData();
 		clearHealth(ctx);
 		route(ctx, true);
 	});
@@ -1011,16 +752,12 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_shutdown", async (_event, ctx) => {
-		unsubscribeTelemetry?.();
-		compactTelemetry = undefined;
-		fastTelemetry = undefined;
+		telemetryDock.unsubscribeTelemetry();
+		telemetryDock.clearTelemetryData();
 		renderTelemetry(ctx);
 		clearHealth(ctx);
 		stopDiskCacheWatcher();
-		if (cacheSyncTimer) {
-			clearTimeout(cacheSyncTimer);
-			cacheSyncTimer = undefined;
-		}
+		diskCacheWatcher.clearPendingSync();
 		for (const c of cfgs) clear(ctx, c.id);
 		currentCtx = undefined;
 	});
