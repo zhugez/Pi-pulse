@@ -1,30 +1,19 @@
-import { Input, isKittyProtocolActive, matchesKey, parseKey, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { Input, matchesKey, parseKey, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { Component, TUI, KeyId } from "@earendil-works/pi-tui";
 import type { ExtensionContext, Theme, KeybindingsManager } from "@earendil-works/pi-coding-agent";
 import {
-	GOAL_COMMANDS, GOAL_KEY_ACTIONS, PAUSE_ORDERS, bindingKeys, commandPaths, commandProblems,
-	commandRoutes, keybindingProblems, normalizeGoalKey, parseCommandPaths, parseGoalKeybinding, resolveGoalControls, sameGoalKey, valueAtPath,
-	type GoalKeyAction, type GoalKeybinding,
+	PAUSE_ORDERS, bindingKeys, commandProblems, commandRoutes, normalizeGoalKey, parseCommandPaths, parseGoalKeybinding, valueAtPath,
+	type GoalKeybinding,
 } from "../goal-controls.ts";
 import {
-	formatGoalKeybinding, invalidateGoalSettingsCache, loadSettingsSnapshot, mutateSettingsLayer,
+	formatGoalKeybinding, loadSettingsSnapshot, mutateSettingsLayer,
 	type GoalSettings, type SettingsSnapshot, type SettingsScope, type SettingsMutation,
 } from "../goal-settings.ts";
 import type { GoalCore } from "../goal-state.ts";
 import { truncateToWidth } from "./text-cache.ts";
-
-type Tab = "Commands" | "Keys" | "Pausing";
-type Row = { label: string; path: string[]; help: string; kind: "commands" | "keys" | "order" | "reset"; defaults: unknown; action?: GoalKeyAction };
-const TABS: Tab[] = ["Commands", "Keys", "Pausing"];
-const rowsFor = (tab: Tab): Row[] => tab === "Commands"
-	? GOAL_COMMANDS.map(([id, label, help]) => ({ label, path: ["commands", id], help, kind: "commands", defaults: [id] }))
-	: tab === "Keys"
-		? GOAL_KEY_ACTIONS.map(action => ({ label: action.path[1] === "commands" ? `Command: ${action.label}` : action.label, path: action.path, help: action.help, kind: "keys", defaults: action.defaults, action }))
-		: [{ label: "Pause order", path: ["pauseOrder"], help: "Choose what happens on the first and second press of the pause key.", kind: "order", defaults: "together" }];
-
-export function commandControlsFingerprint(commands: GoalSettings["commands"]): string {
-	return JSON.stringify(GOAL_COMMANDS.map(([id]) => [id, commandPaths(commands, id)]));
-}
+import { TABS, commandControlsFingerprint, rowsFor, type Row, type Tab } from "./goal-controls-dialog/control-rows.ts";
+import { controlsMutationValidator, piKeyConflictProblems } from "./goal-controls-dialog/controls-validation.ts";
+export { commandControlsFingerprint };
 
 /** Bounded, model-free settings UI. The parent owns modal isolation and reload. */
 export class GoalControlsDialog implements Component {
@@ -108,22 +97,7 @@ export class GoalControlsDialog implements Component {
 	}
 	private mutate(mutation: SettingsMutation): boolean {
 		try {
-			this.snapshot = mutateSettingsLayer({ scope: this.scope, cwd: this.ctx.cwd, mutation, validate: (next, current) => {
-				// Another session may have edited a different leaf since this screen opened.
-				invalidateGoalSettingsCache();
-				const snapshot = loadSettingsSnapshot(this.ctx.cwd);
-				const global = this.scope === "global" ? current : snapshot.global.layer;
-				const project = this.scope === "project" ? current : snapshot.project.layer;
-				const nextGlobal = this.scope === "global" ? next : global;
-				const nextProject = this.scope === "project" ? next : project;
-				const before = [resolveGoalControls(global), resolveGoalControls(global, project)];
-				const after = [resolveGoalControls(nextGlobal), resolveGoalControls(nextGlobal, nextProject)];
-				const edited = GOAL_KEY_ACTIONS.find(action => action.path.join(".") === mutation.path.join("."));
-				const problems = (values: typeof before) => values.flatMap(value => mutation.path[0] === "commands" ? commandProblems(value.commands) : keybindingProblems(value, edited, isKittyProtocolActive()));
-				const existing = new Set(problems(before));
-				const introduced = problems(after).find(problem => !existing.has(problem));
-				if (introduced) throw new Error(introduced);
-			} });
+			this.snapshot = mutateSettingsLayer({ scope: this.scope, cwd: this.ctx.cwd, mutation, validate: controlsMutationValidator(this.scope, this.ctx.cwd, mutation) });
 			this.core.updateUI(this.ctx);
 			this.error = "";
 			const masked = this.scope === "global" && valueAtPath(this.snapshot.project.layer, mutation.path) !== undefined;
@@ -145,18 +119,7 @@ export class GoalControlsDialog implements Component {
 			try { occupied = this.core.pi.getCommands().filter(command => !ownRoots.has(command.name)).map(command => command.name); } catch { /* Not every embedding has command introspection. */ }
 			problems = commandProblems({ [row.path[1]!]: value } as GoalSettings["commands"], occupied).filter(problem => problem.includes("belongs to") || problem.includes("reserved"));
 		} else if (row.kind === "keys") {
-			// Goal-to-goal conflicts are checked against fresh layers under the write lock.
-			const keys = bindingKeys(value as GoalKeybinding);
-			try {
-				const bindings = this.keymap.getResolvedBindings();
-				// Modal/tree-only bindings never compete with the main goal controls.
-				const main = Object.entries(bindings).filter(([id]) => /^(app\.(interrupt$|clear$|exit$|suspend$|thinking\.(cycle|toggle)$|model\.|tools\.|message\.|clipboard\.|editor\.|session\.(new|tree|fork|resume)$)|tui\.(editor|input)\.)/.test(id));
-				for (const key of keys) {
-					if (key === "escape" && (row.path[1] === "pause" || row.path[1] === "interruptAudit" || row.path[2] === "collapse")) continue;
-					const conflict = main.find(([, binding]) => bindingKeys(binding).some(bound => sameGoalKey(bound, key, isKittyProtocolActive())));
-					if (conflict && row.action?.context !== "expanded" && row.action?.context !== "audit" && row.action?.context !== "dialog") problems.push(`${formatGoalKeybinding(key)} is used by Pi (${conflict[0]}). Choose a free key or change it in Pi's keybindings.json.`);
-				}
-			} catch { /* Embeddings may omit keymap inspection. */ }
+			problems = piKeyConflictProblems(this.keymap, row, value);
 		}
 		if (problems.length) { this.error = problems[0]!; return; }
 		this.mutate({ op: "set", path: row.path, value });

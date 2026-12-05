@@ -1,51 +1,18 @@
 import { commandInstructions, type GoalCommands } from "../goal-controls.ts";
 import { schedulerSummaryParts } from "../goal-scheduler-state.ts";
 import { taskIndex } from "../goal-task-index.ts";
-import { statusLabel, truncateText } from "../goal-core.ts";
+import { statusLabel } from "../goal-core.ts";
 import { promptSafeObjective } from "../goal-contract.ts";
 import type { GoalRecord, GoalTask } from "../goal-record.ts";
 import type { GoalSettings } from "../goal-settings.ts";
 import { modelBudgetLine, contextUsageLine, type GoalContextUsage } from "../goal-accounting.ts";
+import { staleContinuationPrompt, unfocusedOpenGoalsPrompt } from "./goal-prompts/inactive-goal-prompts.ts";
+import { CHECKPOINT_TRIGGER_MAX_CHARS, checkpointTriggerPrompt } from "./goal-prompts/checkpoint-trigger.ts";
+export { CHECKPOINT_TRIGGER_MAX_CHARS, checkpointTriggerPrompt };
+export { staleContinuationPrompt, unfocusedOpenGoalsPrompt };
 
 /** Hard cap for the complete injected prompt fragment (TECH Stage 6). */
 export const MAX_PROMPT_FRAGMENT_CHARS = 10_000;
-
-/**
- * Issue #30: a persisted continuation checkpoint is a tiny trigger record, not
- * a full prompt. The authoritative goal state is injected at the request tail by
- * the context hook; the persisted marker only needs to carry the goal id.
- */
-export const CHECKPOINT_TRIGGER_MAX_CHARS = 160;
-
-function escapeXmlAttribute(value: string): string {
-	return value
-		.replaceAll("&", "&amp;")
-		.replaceAll('"', "&quot;")
-		.replaceAll("<", "&lt;")
-		.replaceAll(">", "&gt;");
-}
-
-/**
- * Minimal self-closing continuation marker (v2). Bounded by construction:
- * the length assertion fails loudly if escaping or ids ever push it past the
- * cap, instead of silently regrowing session files.
- */
-export function checkpointTriggerPrompt(goalId: string): string {
-	const content =
-		`<pi_goal_continuation ` +
-		`goal_id="${escapeXmlAttribute(goalId)}" ` +
-		`kind="checkpoint" v="2"/>`;
-	assertBounded(content);
-	return content;
-}
-
-function assertBounded(content: string): void {
-	if (content.length > CHECKPOINT_TRIGGER_MAX_CHARS) {
-		throw new Error(
-			`checkpoint trigger content is ${content.length} chars; bound is ${CHECKPOINT_TRIGGER_MAX_CHARS}`,
-		);
-	}
-}
 
 /** Cap on the objective block inside prompts (escaping + truncation). */
 export const MAX_OBJECTIVE_BLOCK_CHARS = 1_500;
@@ -275,7 +242,6 @@ export function objectiveEditedPrompt(goal: GoalRecord): string {
 	return prompt.length > MAX_PROMPT_FRAGMENT_CHARS ? `${prompt.slice(0, MAX_PROMPT_FRAGMENT_CHARS)}\n…[prompt truncated]` : prompt;
 }
 
-
 /**
  * Deprecated compatibility wrapper (issue #30). The full continuation prompt
  * was the defect: every auto-continue turn persisted the whole objective/task/
@@ -288,26 +254,6 @@ export function objectiveEditedPrompt(goal: GoalRecord): string {
 /** @deprecated Use checkpointTriggerPrompt — full continuation prompts must not be persisted. */
 export function continuationPrompt(goal: GoalRecord, _settings?: GoalSettings): string {
 	return checkpointTriggerPrompt(goal.id);
-}
-
-export function staleContinuationPrompt(staleGoalId: string, current: GoalRecord | null): string {
-	const currentLine = current
-		? `Current goal: ${current.id} (${statusLabel(current)}) - ${truncateText(current.objective)}`
-		: "Current goal: none";
-	return `[GOAL STALE goalId=${staleGoalId}]
-This queued goal checkpoint no longer matches the active goal.
-${currentLine}
-
-Do not perform task work for this stale checkpoint. Do not call tools. Reply briefly that the queued checkpoint is no longer active. If a different active pi goal is in force, continue that goal in your next response.`;
-}
-
-export function unfocusedOpenGoalsPrompt(openGoalCount: number): string {
-	return [
-		"[PI GOAL UNFOCUSED]",
-		`${openGoalCount} open pi goal${openGoalCount === 1 ? " exists" : "s exist"}, but this session has no focused goal.`,
-		"Do not choose or switch focus autonomously. Focus is human-owned intent.",
-		"Ask the user to run /goal-focus, /goal-list, or /goal-resume before doing goal work.",
-	].join("\n");
 }
 
 function formatUsage(goal: GoalRecord): string {
