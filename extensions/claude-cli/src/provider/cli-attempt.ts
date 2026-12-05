@@ -5,7 +5,6 @@ import {
   sendInterrupt,
 } from "../process-manager.js";
 import { createEventBridge } from "../event-bridge.js";
-import { isTaskSubtype } from "../task-tracker.js";
 import { isHandoffClaudeTool, mapClaudeToolNameToPi } from "../tool-mapping.js";
 import { clearCliSession, clearSystemPrompt } from "../session-map.js";
 import { removeSessionMcpConfig } from "../mcp-config.js";
@@ -15,7 +14,6 @@ import {
   subUsage,
   maxUsage,
   ZERO_USAGE,
-  type Usage4,
   type EpisodeSink,
 } from "../cli-process.js";
 import { historyHash, replayPiMessages } from "../pi-context.js";
@@ -30,8 +28,8 @@ import {
 } from "./episode-limits.js";
 import type { CliAttemptContext } from "./attempt-options.js";
 import { toHandoffResult } from "./handoff-result.js";
-import { sumModelUsage } from "../event-bridge/stream-helpers.js";
-import { usage4, bridgeUsage4 } from "./usage.js";
+import { bridgeUsage4 } from "./usage.js";
+import { forwardSideEnvelope, resultTurnDelta } from "./episode-envelopes.js";
 import {
   episodeDoneEvent,
   episodeErrorEvent,
@@ -220,15 +218,11 @@ export async function runCliAttempt(
 
     /** Bill this episode from a `result`, net of what the turn already reported. */
     function applyResultUsage(r: any) {
-      const processTotals = sumModelUsage(r.modelUsage);
-      let turnDelta: Usage4;
-      if (processTotals) {
-        turnDelta = subUsage(processTotals, live.lastProcessTotals);
-        live.lastProcessTotals = processTotals;
-      } else {
-        // `usage` is per turn already (main agent only).
-        turnDelta = usage4(r.usage);
-      }
+      const { turnDelta, processTotals } = resultTurnDelta(
+        r,
+        live.lastProcessTotals,
+      );
+      if (processTotals) live.lastProcessTotals = processTotals;
       episodeResultTotals = addUsage(episodeResultTotals, turnDelta);
       const own = bridgeUsage4(bridge.getOutput());
       const billed = maxUsage(
@@ -323,58 +317,6 @@ export async function runCliAttempt(
             sendInterrupt(proc);
             return;
           }
-        } else if (msg.type === "rate_limit_event") {
-          // Account-level state, not turn content: hand it to the host so a
-          // front-end can surface the window and its reset. Never touches
-          // the assistant message.
-          const info = (msg as any).rate_limit_info;
-          if (info && typeof info === "object") {
-            try {
-              options?.onRateLimit?.(info);
-            } catch {
-              /* a status push must never break a turn */
-            }
-          }
-        } else if (
-          msg.type === "system" &&
-          (msg as any).subtype === "compact_boundary"
-        ) {
-          // The CLI compacted its own session and will carry on by itself.
-          // The host needs two things from it: the context is now the
-          // compacted size (the bridge resets its latch — otherwise pi is
-          // told the pre-compaction figure and compacts its own record on
-          // it), and the transcript should show where the cut happened.
-          if (!selfInterrupted) bridge.handleCompactBoundary(msg as any);
-        } else if (
-          msg.type === "system" &&
-          isTaskSubtype((msg as any).subtype)
-        ) {
-          // Sub-agent lifecycle. The agents' own envelopes carry
-          // parent_tool_use_id and stay internal to the CLI, but these arrive
-          // at top level even for deeply nested agents — the one channel that
-          // makes a fan-out visible at all (#23).
-          if (!selfInterrupted) {
-            const marker = taskTracker.apply(msg as any);
-            if (marker) bridge.appendMarker(marker);
-            try {
-              options?.onTaskProgress?.(taskTracker.snapshot());
-            } catch {
-              /* a status push must never break a turn */
-            }
-          }
-        } else if (msg.type === "assistant") {
-          // Complete-block envelopes: marker text for the CLI's own tool
-          // executions (built-ins, WebSearch, user MCP, …), which in observer
-          // mode is every tool except handoffs.
-          if (!selfInterrupted) bridge.handleAssistantEnvelope(msg as any);
-        } else if (msg.type === "user") {
-          // Tool results the CLI feeds back between cycles. Internal by
-          // default; with PI_CLAUDE_CLI_TOOL_RESULTS=1 the bridge forwards
-          // each one as a `result` marker paired to its call marker. Frozen
-          // after an interrupt like every other content path.
-          if (!selfInterrupted) bridge.handleUserEnvelope(msg as any);
-        } else if (msg.type === "control_request") {
-          // Answered by CliProcess (it must be, attached or not).
         } else if (msg.type === "result") {
           const r: any = msg as any;
           const isError = isErrorResult(r);
@@ -466,6 +408,14 @@ export async function runCliAttempt(
             releaseProcess("turn-end");
           }
           finishEpisode();
+        } else {
+          forwardSideEnvelope(
+            msg,
+            bridge,
+            taskTracker,
+            options,
+            selfInterrupted,
+          );
         }
       },
     };

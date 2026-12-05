@@ -35,7 +35,6 @@ import { createTaskTracker } from "./task-tracker.js";
 import {
   registerHandoffTarget,
   unregisterHandoffTarget,
-  errorResult,
   type HandoffCall,
   type HandoffResult,
   type HandoffTarget,
@@ -46,67 +45,19 @@ import {
   type CliThinking,
   type ThinkingControl,
 } from "./thinking-config.js";
+import { ZERO_USAGE, type Usage4 } from "./cli-process/usage4.js";
+import { HandoffCalls } from "./cli-process/handoff-calls.js";
+import { ControlRequests } from "./cli-process/control-requests.js";
 
-/** Refusal for a `tools/call` that names no live tool_use block of ours. */
-export const UNMATCHED_CALL_MESSAGE =
-  "pi could not match this tool call to an assistant tool_use block";
-
-/** Four token counters, the shape both `usage` and `modelUsage` reduce to. */
-export interface Usage4 {
-  input_tokens: number;
-  output_tokens: number;
-  cache_read_input_tokens: number;
-  cache_creation_input_tokens: number;
-}
-
-export const ZERO_USAGE: Usage4 = {
-  input_tokens: 0,
-  output_tokens: 0,
-  cache_read_input_tokens: 0,
-  cache_creation_input_tokens: 0,
-};
-
-export function addUsage(a: Usage4, b: Usage4): Usage4 {
-  return {
-    input_tokens: a.input_tokens + b.input_tokens,
-    output_tokens: a.output_tokens + b.output_tokens,
-    cache_read_input_tokens:
-      a.cache_read_input_tokens + b.cache_read_input_tokens,
-    cache_creation_input_tokens:
-      a.cache_creation_input_tokens + b.cache_creation_input_tokens,
-  };
-}
-
-/** a − b, floored at zero per component. */
-export function subUsage(a: Usage4, b: Usage4): Usage4 {
-  return {
-    input_tokens: Math.max(0, a.input_tokens - b.input_tokens),
-    output_tokens: Math.max(0, a.output_tokens - b.output_tokens),
-    cache_read_input_tokens: Math.max(
-      0,
-      a.cache_read_input_tokens - b.cache_read_input_tokens,
-    ),
-    cache_creation_input_tokens: Math.max(
-      0,
-      a.cache_creation_input_tokens - b.cache_creation_input_tokens,
-    ),
-  };
-}
-
-export function maxUsage(a: Usage4, b: Usage4): Usage4 {
-  return {
-    input_tokens: Math.max(a.input_tokens, b.input_tokens),
-    output_tokens: Math.max(a.output_tokens, b.output_tokens),
-    cache_read_input_tokens: Math.max(
-      a.cache_read_input_tokens,
-      b.cache_read_input_tokens,
-    ),
-    cache_creation_input_tokens: Math.max(
-      a.cache_creation_input_tokens,
-      b.cache_creation_input_tokens,
-    ),
-  };
-}
+export {
+  ZERO_USAGE,
+  addUsage,
+  subUsage,
+  maxUsage,
+} from "./cli-process/usage4.js";
+export type { Usage4 } from "./cli-process/usage4.js";
+export { UNMATCHED_CALL_MESSAGE } from "./cli-process/handoff-calls.js";
+export { THINKING_CONTROL_TIMEOUT_MS } from "./cli-process/control-requests.js";
 
 /** What an attached episode receives. */
 export interface EpisodeSink {
@@ -123,14 +74,6 @@ const DETACHED_BUFFER_LIMIT = 20_000;
 const EXIT_GRACE_MS = 500;
 /** Grace after an interrupt for the CLI to persist the turn and emit result. */
 const INTERRUPT_GRACE_MS = 2_000;
-/**
- * How long a thinking change may take to be acknowledged. The CLI answers in
- * milliseconds; past this the process is treated as unable to take it and the
- * provider spawns a fresh one with the right flags instead.
- */
-export const THINKING_CONTROL_TIMEOUT_MS = 5_000;
-
-let controlSeq = 0;
 
 export class CliProcess implements HandoffTarget {
   readonly proc: ChildProcess;
@@ -174,19 +117,11 @@ export class CliProcess implements HandoffTarget {
 
   private sink: EpisodeSink | undefined;
   private buffer: NdjsonMessage[] = [];
-  /** Handoff tool_use ids seen in the current assistant message. */
-  private awaiting = new Set<string>();
-  /** pi tool name the model asked for, by tool_use id. */
-  private awaitedNames = new Map<string, string>();
-  /** `tools/call` arrived, pi has not answered yet. */
-  private pending = new Map<string, HandoffCall>();
-  /** pi answered, `tools/call` has not arrived yet. */
-  private ready = new Map<string, HandoffResult>();
+  private readonly handoffCalls = new HandoffCalls();
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   private closeWaiters: Array<() => void> = [];
   private onExitHandlers: Array<(code: number | null) => void> = [];
-  /** Our own control requests awaiting the CLI's answer, by request id. */
-  private controlWaiters = new Map<string, (ok: boolean) => void>();
+  private readonly controlRequests = new ControlRequests();
 
   constructor(
     proc: ChildProcess,
@@ -305,36 +240,7 @@ export class CliProcess implements HandoffTarget {
       !stdin
     )
       return Promise.resolve(false);
-    const requestId = `pcc-${(++controlSeq).toString(36)}-${Date.now().toString(36)}`;
-    return new Promise<boolean>((resolve) => {
-      const timer = setTimeout(
-        () => settle(false),
-        THINKING_CONTROL_TIMEOUT_MS,
-      );
-      timer.unref?.();
-      const settle = (ok: boolean) => {
-        clearTimeout(timer);
-        this.controlWaiters.delete(requestId);
-        resolve(ok);
-      };
-      this.controlWaiters.set(requestId, settle);
-      try {
-        stdin.write(
-          JSON.stringify({
-            type: "control_request",
-            request_id: requestId,
-            request,
-          }) + "\n",
-        );
-      } catch {
-        settle(false);
-      }
-    });
-  }
-
-  /** Answer every outstanding control request with a failure. */
-  private failControlWaiters(): void {
-    for (const settle of [...this.controlWaiters.values()]) settle(false);
+    return this.controlRequests.send(stdin, request);
   }
 
   /**
@@ -357,86 +263,29 @@ export class CliProcess implements HandoffTarget {
    * tool_use id to get some other tool executed.
    */
   noteHandoffToolUse(toolUseId: string, piToolName?: string): void {
-    this.awaiting.add(toolUseId);
-    if (piToolName) this.awaitedNames.set(toolUseId, piToolName);
+    this.handoffCalls.note(toolUseId, piToolName);
   }
 
   /** Can pi's toolResults for these ids continue the running turn? */
   canContinueHandoff(toolUseIds: string[]): boolean {
     if (!this.alive || this.retired || !this.turnActive) return false;
     if (toolUseIds.length === 0) return false;
-    return toolUseIds.every(
-      (id) => this.awaiting.has(id) || this.pending.has(id),
-    );
+    return this.handoffCalls.covers(toolUseIds);
   }
 
   /** Deliver pi's result. Answers the CLI now or when its call arrives. */
   deliverHandoffResult(toolUseId: string, result: HandoffResult): void {
-    const call = this.pending.get(toolUseId);
-    if (call) {
-      this.pending.delete(toolUseId);
-      call.respond(result);
-      return;
-    }
-    this.awaiting.delete(toolUseId);
-    this.ready.set(toolUseId, result);
+    this.handoffCalls.deliver(toolUseId, result);
   }
 
   /** HandoffTarget: the schema server forwarded a `tools/call`. */
   onHandoffCall(call: HandoffCall): void {
-    const id = call.toolUseId;
-    if (!id) {
-      // No id tag (older CLI). Fall back to the single awaited handoff if the
-      // shape is unambiguous, otherwise refuse rather than guess.
-      const ids = [...this.awaiting, ...this.ready.keys()];
-      if (ids.length !== 1) {
-        call.respond(errorResult(UNMATCHED_CALL_MESSAGE));
-        return;
-      }
-      this.routeCall(ids[0], call);
-      return;
-    }
-    // An id must name a tool_use block this process actually streamed and has
-    // not answered yet. Anything else — an id from a sub-agent's nested block,
-    // a replayed id, a value invented by whoever reached the socket — is
-    // refused. It used to land in `pending`, where nothing would ever deliver
-    // a result for it and the caller blocked until the MCP timeout (an hour).
-    if (!this.awaiting.has(id) && !this.ready.has(id)) {
-      call.respond(errorResult(UNMATCHED_CALL_MESSAGE));
-      return;
-    }
-    const expected = this.awaitedNames.get(id);
-    if (expected && call.name && call.name !== expected) {
-      call.respond(
-        errorResult(
-          `pi refused this tool call: tool_use ${id} asked for "${expected}", not "${call.name}"`,
-        ),
-      );
-      return;
-    }
-    this.routeCall(id, call);
-  }
-
-  private routeCall(id: string, call: HandoffCall): void {
-    this.awaiting.delete(id);
-    this.awaitedNames.delete(id);
-    const ready = this.ready.get(id);
-    if (ready) {
-      this.ready.delete(id);
-      call.respond(ready);
-      return;
-    }
-    this.pending.set(id, call);
+    this.handoffCalls.onCall(call);
   }
 
   /** Answer every open call with an error; used on retire and turn end. */
   private failPendingCalls(message: string): void {
-    for (const call of this.pending.values())
-      call.respond(errorResult(message));
-    this.pending.clear();
-    this.awaiting.clear();
-    this.awaitedNames.clear();
-    this.ready.clear();
+    this.handoffCalls.failAll(message);
   }
 
   // ---- lifecycle ----------------------------------------------------------
@@ -454,7 +303,7 @@ export class CliProcess implements HandoffTarget {
     this.clearIdleTimer();
     unregisterHandoffTarget(this.cliSessionId, this);
     this.failPendingCalls("pi abandoned this tool call.");
-    this.failControlWaiters();
+    this.controlRequests.failAll();
     if (!this.alive) return Promise.resolve();
 
     // Resolves on close, or once the SIGKILL has been issued — a caller that
@@ -504,7 +353,7 @@ export class CliProcess implements HandoffTarget {
     // The answer to a control request of ours goes to whoever sent it, never
     // to an episode or the detached buffer: it is not part of any turn.
     if (msg.type === "control_response") {
-      const settle = this.controlWaiters.get(msg.response?.request_id);
+      const settle = this.controlRequests.waiter(msg.response?.request_id);
       if (settle) {
         settle(msg.response.subtype === "success");
         return;
@@ -542,7 +391,7 @@ export class CliProcess implements HandoffTarget {
     this.stdoutClosed = true;
     // No more output means no result is coming: the turn is over.
     this.turnActive = false;
-    this.failControlWaiters();
+    this.controlRequests.failAll();
     if (!this.closed) this.sink?.onClose(this.exitCode ?? null);
   }
 
@@ -556,7 +405,7 @@ export class CliProcess implements HandoffTarget {
     this.clearIdleTimer();
     unregisterHandoffTarget(this.cliSessionId, this);
     this.failPendingCalls("the Claude CLI process exited.");
-    this.failControlWaiters();
+    this.controlRequests.failAll();
     const waiters = this.closeWaiters;
     this.closeWaiters = [];
     for (const w of waiters) w();
