@@ -5,7 +5,6 @@ import {
   advisorJevPricePerMtokRef,
   advisorJevTimeoutMsRef,
 } from "../config/state.ts";
-import type { RecordValue } from "../content-utils.ts";
 import { redactSecrets } from "../redaction.ts";
 import { jevSystemOneEndpoint } from "./base-url.ts";
 import {
@@ -21,6 +20,7 @@ import {
   sleepWithAbort,
 } from "./client/attempt.ts";
 import type { AttemptOutcome } from "./client/attempt.ts";
+import type { JevAskResult, JevClientOptions } from "./client/types.ts";
 import type { DecisionsQuestion } from "./decisions-client.ts";
 import {
   OPENAI_DECISIONS_ENDPOINT,
@@ -30,28 +30,7 @@ import { JevFailureError } from "./failure.ts";
 import type { JevCredentials, JevTransportKind } from "./transport.ts";
 
 export { JevFailureError as JevFailure } from "./failure.ts";
-
-interface JevUsage {
-  cost?: number;
-  inputTokens: number;
-  outputTokens: number;
-}
-
-export interface JevAskResult {
-  answers: RecordValue;
-  model: string;
-  usage: JevUsage;
-}
-
-export interface JevClientOptions {
-  apiKey: string;
-  baseUrl?: string;
-  fetch?: Fetch;
-  model: string;
-  pricePerMtok?: number;
-  timeoutMs: number;
-  transport: JevTransportKind;
-}
+export type { JevAskResult, JevClientOptions } from "./client/types.ts";
 
 const FIXED_ENDPOINTS: Record<
   Exclude<JevTransportKind, "typesafe-compatible">,
