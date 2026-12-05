@@ -1,7 +1,7 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import { Editor, type EditorTheme, type TUI } from "@earendil-works/pi-tui";
+import { Editor, type TUI } from "@earendil-works/pi-tui";
 import type { goalDialogControls } from "../goal-dialog-controls.ts";
-import { computeDialogLineLimit } from "./dialog-fit.ts";
+import { applyQuestionnaireScrollKey, questionnaireDialogLineLimit, questionnaireEditorTheme } from "./rich-dialog/dialog-setup.ts";
 import { renderQuestionnaireDialog, type QuestionnaireDialogFrame, type QuestionnaireDialogOption, type TaskPresentation } from "./dialog-render.ts";
 import type { GoalQuestionnaireAnswer, GoalQuestionnaireQuestion, GoalQuestionnaireResult } from "./questionnaire-model.ts";
 
@@ -30,19 +30,8 @@ export function createRichQuestionnaireDialog({ ctx, tui, theme, done, questions
 	// proposal, which snaps the terminal viewport back to the bottom
 	// ("terminal scrolls back down after X seconds"). Restored on close.
 	ctx.ui.setWorkingVisible(false);
-	// Terminal-height bound: the dialog renders in the editor slot, so the opened
-	// frame height is (pre-dialog frame - 1) + dialog lines. Bound the dialog so
-	// the frame never exceeds the terminal height — without this, closing a dialog
-	// taller than the terminal triggers pi-tui's generic shrink full-render
-	// (\x1b[2J\x1b[H\x1b[3J), erasing terminal scrollback and yanking the viewport
-	// so the window takes ~10s to scroll back to the bottom. The slice keeps
-	// the question and the actionable options/footer in view (see
-	// fitDialogLines); content that fits renders exactly as the
-	// pre-regression (383ae52) UI. Only applies with real TUI dimensions.
-	const tuiInfo = tui as unknown as { terminal?: { rows?: number }; previousLines?: string[] };
-	const terminalRows = tuiInfo.terminal?.rows;
-	const baseFrame = tuiInfo.previousLines?.length;
-	const maxDialogLines = computeDialogLineLimit({ terminalRows, baseFrameLines: baseFrame });
+	// Terminal-height bound (see questionnaireDialogLineLimit).
+	const maxDialogLines = questionnaireDialogLineLimit(tui);
 	let currentTab = 0;
 	let optionIndex = 0;
 	let inputMode = false;
@@ -59,17 +48,7 @@ export function createRichQuestionnaireDialog({ ctx, tui, theme, done, questions
 	const answers = new Map<string, GoalQuestionnaireAnswer>();
 	const drafts = new Map<string, string>();
 
-	const editorTheme: EditorTheme = {
-		borderColor: (s) => theme.fg("accent", s),
-		selectList: {
-			selectedPrefix: (t) => theme.fg("accent", t),
-			selectedText: (t) => theme.fg("accent", t),
-			description: (t) => theme.fg("muted", t),
-			scrollInfo: (t) => theme.fg("dim", t),
-			noMatch: (t) => theme.fg("warning", t),
-		},
-	};
-	const editor = new Editor(tui, editorTheme);
+	const editor = new Editor(tui, questionnaireEditorTheme(theme));
 
 	function refresh() {
 		cachedLines = undefined;
@@ -243,31 +222,9 @@ export function createRichQuestionnaireDialog({ ctx, tui, theme, done, questions
 			}
 		}
 
-		// §options-scroll viewport keys (select-mode question tabs AND the
-		// submit summary): page and line scroll without moving the selection.
-		// Handled before the submit-tab early return so the summary scrolls
-		// too. ↑/↓ still select and auto-follow into view on the next render.
-		if (controls.matches(data, "pageUp")) {
-			frame.scrollTop -= Math.max(1, (maxDialogLines ?? 10) - 1);
-			frame.needsFollow = false;
-			refresh();
-			return;
-		}
-		if (controls.matches(data, "pageDown")) {
-			frame.scrollTop += Math.max(1, (maxDialogLines ?? 10) - 1);
-			frame.needsFollow = false;
-			refresh();
-			return;
-		}
-		if (controls.matches(data, "scrollUp")) {
-			frame.scrollTop -= 1;
-			frame.needsFollow = false;
-			refresh();
-			return;
-		}
-		if (controls.matches(data, "scrollDown")) {
-			frame.scrollTop += 1;
-			frame.needsFollow = false;
+		// §options-scroll viewport keys, handled before the submit-tab early
+		// return so the summary scrolls too. ↑/↓ still select and auto-follow.
+		if (applyQuestionnaireScrollKey(controls, data, frame, maxDialogLines)) {
 			refresh();
 			return;
 		}
