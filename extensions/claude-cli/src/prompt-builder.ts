@@ -13,6 +13,7 @@ import {
   contentHasImages,
   contentToText,
   findFinalUserMessageIndex,
+  placeholderContentToText,
   toolResultHasImages,
   toolResultLabel,
   translateImageBlock,
@@ -282,47 +283,17 @@ export function buildPrompt(context: {
   return parts.join("\n") || "";
 }
 
-/**
- * Converts user message content to text.
- * Handles string content and array of content blocks.
- * Image blocks are replaced with placeholder text (HIST-02).
- * Increments the module-level placeholderImageCount for each image.
- */
+/** Counts a placeholder image in the module-level placeholderImageCount. */
+function countPlaceholderImage(): void {
+  placeholderImageCount++;
+}
+
+/** Converts user message content to text with image placeholders (HIST-02). */
 function userContentToText(content: string | any[]): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-
-  const texts: string[] = [];
-  for (const block of content) {
-    if (block.type === "text") {
-      texts.push(block.text ?? "");
-    } else if (block.type === "image") {
-      texts.push("[An image was shared here but could not be included]");
-      placeholderImageCount++;
-    }
-    // Unknown block types silently skipped
-  }
-  return texts.join("\n");
+  return placeholderContentToText(content, countPlaceholderImage);
 }
 
-/**
- * Converts tool result content to text.
- * Handles string content and array of content blocks.
- * Image blocks get placeholder text (actual image passthrough handled separately).
- */
+/** Converts tool result content to text (image passthrough handled separately). */
 function toolResultContentToText(content: string | any[]): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-
-  const texts: string[] = [];
-  for (const block of content) {
-    if (block.type === "text") {
-      texts.push(block.text ?? "");
-    } else if (block.type === "image") {
-      texts.push("[An image was shared here but could not be included]");
-      placeholderImageCount++;
-    }
-  }
-  return texts.join("\n");
+  return placeholderContentToText(content, countPlaceholderImage);
 }
-

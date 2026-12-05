@@ -61,7 +61,9 @@ import {
   type HandoffResult,
   type HandoffTarget,
 } from "./handoff-broker/protocol.js";
+import { defaultSocketPath } from "./handoff-broker/socket-path.js";
 
+export { defaultSocketPath } from "./handoff-broker/socket-path.js";
 export {
   errorResult,
   HANDOFF_REQUEST_TIMEOUT_MS,
@@ -156,19 +158,6 @@ export function dispatchHandoffCall(
 let server: Server | undefined;
 let socketPath: string | undefined;
 let starting: Promise<string> | undefined;
-
-/**
- * Per-process socket path: a unix socket inside the private runtime directory,
- * or a named pipe on Windows. The Windows name gets random bytes because a
- * pipe cannot live in a directory we control the mode of — a pid-derived name
- * would be trivially guessable by any local process.
- */
-export function defaultSocketPath(): string {
-  if (process.platform === "win32") {
-    return `\\\\.\\pipe\\pi-claude-handoff-${process.pid}-${randomBytes(12).toString("hex")}`;
-  }
-  return runtimeFile("handoff.sock");
-}
 
 function handleConnection(socket: Socket): void {
   let buffer = "";

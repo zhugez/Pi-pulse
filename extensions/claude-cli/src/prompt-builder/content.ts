@@ -111,3 +111,29 @@ export function toolResultHasImages(content: string | any[]): boolean {
   if (typeof content === "string" || !Array.isArray(content)) return false;
   return content.some((block) => block.type === "image");
 }
+
+/**
+ * Converts user or tool result content to text.
+ * Handles string content and array of content blocks.
+ * Image blocks are replaced with placeholder text (HIST-02); each placeholder
+ * calls onImagePlaceholder so the caller can track its count.
+ */
+export function placeholderContentToText(
+  content: string | any[],
+  onImagePlaceholder: () => void,
+): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+
+  const texts: string[] = [];
+  for (const block of content) {
+    if (block.type === "text") {
+      texts.push(block.text ?? "");
+    } else if (block.type === "image") {
+      texts.push("[An image was shared here but could not be included]");
+      onImagePlaceholder();
+    }
+    // Unknown block types silently skipped
+  }
+  return texts.join("\n");
+}
