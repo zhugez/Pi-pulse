@@ -1,72 +1,14 @@
-import * as fs from "node:fs";
-import * as path from "node:path";
-import type { Model } from "@earendil-works/pi-ai";
-import {
-	createAgentSession,
-	createExtensionRuntime,
-	defineTool,
-	SessionManager,
-	SettingsManager,
-	type ExtensionContext,
-	type ModelRuntime,
-	type ResourceLoader,
-} from "@earendil-works/pi-coding-agent";
+import { createAgentSession, SessionManager, SettingsManager, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { GoalRecord, GoalTask, GoalTaskList } from "./goal-record.ts";
 import { countTaskSubtree } from "./goal-task-count.ts";
-import { GOAL_THINKING_LEVELS, loadGoalSettings, type GoalSettings, type ThinkingLevel } from "./goal-settings.ts";
+import { loadGoalSettings, type GoalSettings } from "./goal-settings.ts";
 import { statusLabel } from "./goal-core.ts";
+import { parseAuditorDecision, recentNonEmptyLines, labelForReadOnlyTool, estimateAuditProgress, type AuditorProgress, type AuditorProgressCallback, type GoalAuditorResult } from "./goal-auditor/auditor-progress.ts";
+import { makeAuditorResourceLoader, resolveAuditorModel, resolveAuditorSessionModelOptions, modelLabel } from "./goal-auditor/auditor-model.ts";
 
-export interface AuditorProgress {
-	/** Current tool being executed by the auditor, if any */
-	currentTool?: string;
-	/** Arguments passed to the current tool (truncated for display) */
-	currentToolArgs?: string;
-	/** When the current tool started (ms since epoch) */
-	currentToolStartedAt?: number;
-	/** Recent text output lines from the auditor's assistant messages */
-	recentOutput: string[];
-	/** Phase of the audit */
-	phase: "running" | "tool_executing" | "producing_report" | "thinking" | "done";
-	/** Elapsed ms since audit started */
-	elapsedMs: number;
-	/** Current step label shown to the user (e.g. "Inspecting files...") */
-	label?: string;
-	/** Completion percentage from 0 to 100 */
-	percentage?: number;
-}
-
-export type AuditorProgressCallback = (progress: AuditorProgress) => void;
-
-export interface GoalAuditorResult {
-	approved: boolean;
-	disapproved: boolean;
-	output: string;
-	model?: string;
-	thinkingLevel?: ThinkingLevel;
-	error?: string;
-}
-
-const THINKING_LEVELS = new Set<string>(GOAL_THINKING_LEVELS);
-
-function asNonEmptyString(value: unknown): string | undefined {
-	return typeof value === "string" && value.trim() ? value.trim() : undefined;
-}
-
-function asThinkingLevel(value: unknown): ThinkingLevel | undefined {
-	const text = asNonEmptyString(value);
-	return text && THINKING_LEVELS.has(text) ? text as ThinkingLevel : undefined;
-}
-
-
-
-export function parseAuditorDecision(output: string): { approved: boolean; disapproved: boolean } {
-	// The prompt contract: the verdict marker must be the FINAL line of the
-	// report. Matching anywhere lets a prose mention of the marker (e.g. "I
-	// would only emit <approved/> if ...") be misread as the verdict.
-	const lines = output.split("\n").map((l) => l.trim()).filter(Boolean);
-	const marker = lines[lines.length - 1];
-	return { approved: marker === "<approved/>", disapproved: marker === "<disapproved/>" };
-}
+export { estimateAuditProgress, labelForReadOnlyTool, parseAuditorDecision, recentNonEmptyLines } from "./goal-auditor/auditor-progress.ts";
+export type { AuditorProgress, AuditorProgressCallback, GoalAuditorResult } from "./goal-auditor/auditor-progress.ts";
+export { makeAuditorResourceLoader, resolveAuditorModel, resolveAuditorSessionModelOptions } from "./goal-auditor/auditor-model.ts";
 
 export interface AuditorVerificationEvidence {
 	/** The agent's verification summary describing what was checked. */
@@ -106,48 +48,6 @@ function taskSummaryBlock(taskList?: GoalTaskList | null): string {
  */
 function escapePromptPayload(value: string): string {
 	return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-/** Stream previews need only the tail, not a split/copy of the full growing report. */
-export function recentNonEmptyLines(text: string, limit: number): string[] {
-	const lines: string[] = [];
-	let end = text.length;
-	while (end >= 0 && lines.length < limit) {
-		const newline = end > 0 ? text.lastIndexOf("\n", end - 1) : -1;
-		const line = text.slice(newline + 1, end);
-		if (line.trim()) lines.push(line);
-		if (newline < 0) break;
-		end = newline;
-	}
-	return lines.reverse();
-}
-
-/** §60: human-readable labels for the auditor's read-only tool set. */
-export function labelForReadOnlyTool(toolName: string): string {
-	switch (toolName) {
-		case "read": return "Inspecting files...";
-		case "grep": return "Searching content...";
-		case "find": return "Locating files...";
-		case "ls": return "Listing directory...";
-		case "bash": return "Running verification commands...";
-		default: return `Inspecting (${toolName})...`;
-	}
-}
-
-/** §60: rough phase estimate by tool kind (display only). */
-export function estimateAuditProgress(toolName: string): number {
-	switch (toolName) {
-		case "read":
-		case "ls":
-		case "find":
-			return 25;
-		case "grep":
-			return 50;
-		case "bash":
-			return 75;
-		default:
-			return 25;
-	}
 }
 
 /**
@@ -223,73 +123,6 @@ export function buildGoalAuditorPrompt(args: {
 		] : []),
 
 	].join("\n");
-}
-
-export function makeAuditorResourceLoader(systemPrompt = [
-	"You are a read-only completion auditor running in an isolated pi agent session.",
-	"Inspect the repository and decide whether the claimed goal completion is genuinely satisfied.",
-	"Never modify files. Never approve unless the actual user objective is complete.",
-].join("\n")): ResourceLoader {
-	return {
-		getExtensions: () => ({ extensions: [], errors: [], runtime: createExtensionRuntime() }),
-		getSkills: () => ({ skills: [], diagnostics: [] }),
-		getPrompts: () => ({ prompts: [], diagnostics: [] }),
-		getThemes: () => ({ themes: [], diagnostics: [] }),
-		getAgentsFiles: () => ({ agentsFiles: [] }),
-		getSystemPrompt: () => systemPrompt,
-		getSystemPromptSource: () => undefined,
-		getAppendSystemPrompt: () => [],
-		getAppendSystemPromptSources: () => [],
-	extendResources: () => {},
-		reload: async () => {},
-	};
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- pi SDK types Model<any> idiomatically (pi-coding-agent sdk.d.ts)
-export function resolveAuditorModel(ctx: ExtensionContext, config: GoalSettings): { model: Model<any> | undefined; error?: string } {
-	if (!config.model && !config.provider) return { model: ctx.model };
-	if (config.provider && config.model) {
-		const model = ctx.modelRegistry.find(config.provider, config.model);
-		return model ? { model } : { model: undefined, error: `Configured auditor model not found: ${config.provider}/${config.model}` };
-	}
-	if (config.provider) {
-		// Refuse provider-only config: silently picking the first available model
-		// hides misconfiguration. An explicit provider/model is required.
-		return {
-			model: undefined,
-			error: `Provider-only auditor configuration is refused; select an explicit model for provider: ${config.provider}`,
-		};
-	}
-	if (!config.model) return { model: ctx.model };
-	const slash = config.model.indexOf("/");
-	if (slash > 0) {
-		const provider = config.model.slice(0, slash);
-		const modelId = config.model.slice(slash + 1);
-		const model = ctx.modelRegistry.find(provider, modelId);
-		return model ? { model } : { model: undefined, error: `Configured auditor model not found: ${config.model}` };
-	}
-	const matches = ctx.modelRegistry.getAvailable().filter((model) => model.id === config.model || model.name === config.model);
-	if (matches.length === 1) return { model: matches[0] };
-	return { model: undefined, error: `Configured auditor model is ambiguous or unavailable: ${config.model}` };
-}
-
-/**
- * Options that reuse the parent session's auth + registered providers for the nested auditor.
- *
- * Pi 1.4's extension ModelRegistry wraps the live ModelRuntime.
- * Sharing that runtime keeps extension providers such as `pi-cursor-sdk`'s `cursor`
- * provider (and its auth) available. Without this, the auditor builds a fresh runtime
- * with an empty resource loader, so Cursor models fail with "No API key found for cursor"
- * even when `~/.pi/agent/auth.json` has a Cursor key.
- */
-export function resolveAuditorSessionModelOptions(ctx: ExtensionContext): { modelRuntime?: ModelRuntime } {
-	const registry = ctx.modelRegistry as unknown as { runtime?: ModelRuntime } | undefined;
-	return { modelRuntime: registry?.runtime };
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- pi SDK types Model<any> idiomatically (pi-coding-agent sdk.d.ts)
-function modelLabel(model: Model<any> | undefined): string | undefined {
-	return model ? `${model.provider}/${model.id}` : undefined;
 }
 
 export async function runGoalCompletionAuditor(args: {
