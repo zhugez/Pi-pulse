@@ -56,7 +56,7 @@ export function mapStopReason(
 /** Fold per-model spend into one `ClaudeUsage`; undefined when the CLI sent none. */
 export function sumModelUsage(
   modelUsage: Record<string, ClaudeModelUsage> | undefined,
-): ClaudeUsage | undefined {
+): Required<ClaudeUsage> | undefined {
   if (!modelUsage) return undefined;
   const entries = Object.values(modelUsage);
   if (entries.length === 0) return undefined;
