@@ -10,25 +10,23 @@ import type {
 import { clampGitContextLevel, GIT_CONTEXT_LEVELS } from "../git.ts";
 import type { GitContextLevel } from "../git.ts";
 import { renderManualAdvisorDialog } from "./manual-dialog-render.ts";
+import {
+  isCancelKey,
+  isShiftTab,
+  isTabKey,
+  matchesBinding,
+} from "./manual-dialog/keys.ts";
 import type {
   ManualAdvisorDialogOptions,
   ManualAdvisorFocus,
   ManualAdvisorRequest,
 } from "./types.ts";
 
-// SAFETY: the joined literal is exactly the registered "tui.input.tab" keybinding path.
-const TUI_INPUT_TAB: keyof Keybindings = ["tui", "input", "tab"].join(
-  "."
-) as keyof Keybindings;
-
 interface ManualDialogState {
   completed: boolean;
   focused: boolean;
   submitting: boolean;
 }
-
-const isShiftTab = (keyData: string): boolean =>
-  matchesKey(keyData, Key.shift("tab"));
 
 /** The small, non-persistent /advisor-manual form; callers own budget and consultation decisions. */
 export class ManualAdvisorDialog implements Component, Focusable {
@@ -95,7 +93,7 @@ export class ManualAdvisorDialog implements Component, Focusable {
       return;
     }
 
-    if (this.isCancel(keyData)) {
+    if (isCancelKey(this.options.keybindings, keyData)) {
       this.cancel();
 
       return;
@@ -107,7 +105,7 @@ export class ManualAdvisorDialog implements Component, Focusable {
       return;
     }
 
-    if (this.isTab(keyData)) {
+    if (isTabKey(this.options.keybindings, keyData)) {
       this.changeFocus(1);
 
       return;
@@ -282,29 +280,12 @@ export class ManualAdvisorDialog implements Component, Focusable {
     this.editor.focused = this.state.focused && this.focusTarget === "editor";
   }
 
-  private isTab(keyData: string): boolean {
-    return (
-      this.matches(keyData, TUI_INPUT_TAB, Key.tab) &&
-      !matchesKey(keyData, Key.shift("tab"))
-    );
-  }
-
-  private isCancel(keyData: string): boolean {
-    return (
-      matchesKey(keyData, Key.escape) ||
-      this.options.keybindings.matches(keyData, "tui.select.cancel")
-    );
-  }
-
   private matches(
     keyData: string,
     action: keyof Keybindings,
     fallback: KeyId
   ): boolean {
-    return (
-      this.options.keybindings.matches(keyData, action) ||
-      matchesKey(keyData, fallback)
-    );
+    return matchesBinding(this.options.keybindings, keyData, action, fallback);
   }
 
   private submit(message = this.editor.getText()): void {
