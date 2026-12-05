@@ -1,17 +1,22 @@
-import type { AdvisorToolPolicies } from '../config/types.ts';
-import { byteLength, contentParts, isRecord, isString } from '../content-utils.ts';
-import type { RecordValue } from '../content-utils.ts';
-import { conversationEntry } from '../conversation.ts';
-import { toolCallId, toolCalls } from '../scout-protocol.ts';
-import type { ScoutContextGroup } from '../scout-types.ts';
-import { createGroup } from './group.ts';
-import type { DisclosureCaps } from './group.ts';
+import type { AdvisorToolPolicies } from "../config/types.ts";
+import {
+  byteLength,
+  contentParts,
+  isRecord,
+  isString,
+} from "../content-utils.ts";
+import type { RecordValue } from "../content-utils.ts";
+import { conversationEntry } from "../conversation.ts";
+import { toolCallId, toolCalls } from "../scout-protocol.ts";
+import type { ScoutContextGroup } from "../scout-types.ts";
+import { createGroup } from "./group.ts";
+import type { DisclosureCaps } from "./group.ts";
 
 const pendingAdvisorArguments = (part: RecordValue): RecordValue => {
   const value = isRecord(part.arguments) ? part.arguments : {};
   const allowed: RecordValue = {};
 
-  for (const key of ['gitContext', 'question']) {
+  for (const key of ["gitContext", "question"]) {
     if (key in value) {
       allowed[key] = value[key];
     }
@@ -28,7 +33,7 @@ const pendingInvocationDisclosure = (
   policies: AdvisorToolPolicies,
   redact: boolean,
   imageNonce: string,
-  disclosed: string,
+  disclosed: string
 ) => {
   if (!isRecord(entry.message)) {
     return disclosed;
@@ -39,9 +44,9 @@ const pendingInvocationDisclosure = (
   const content = contentParts(message.content).map((part) => {
     if (
       !isRecord(part) ||
-      part.type !== 'toolCall' ||
+      part.type !== "toolCall" ||
       toolCallId(part) !== invocationId ||
-      part.name !== 'ask_advisor'
+      part.name !== "ask_advisor"
     ) {
       return part;
     }
@@ -56,25 +61,25 @@ const pendingInvocationDisclosure = (
     policies,
     redact,
     true,
-    imageNonce,
+    imageNonce
   );
 };
 
 type ToolExchangeOutcome =
-  | { kind: 'group'; group: ScoutContextGroup }
-  | { kind: 'omitted'; bytes: number }
-  | { kind: 'invalid'; message: string };
+  | { kind: "group"; group: ScoutContextGroup }
+  | { kind: "omitted"; bytes: number }
+  | { kind: "invalid"; message: string };
 
 const adjacentResultMismatch = (
   immediate: RecordValue | undefined,
   index: number,
   callIds: string[],
-  callOwners: Map<string, { index: number; name: string }>,
+  callOwners: Map<string, { index: number; name: string }>
 ): string | undefined => {
   if (
-    immediate?.type === 'message' &&
+    immediate?.type === "message" &&
     isRecord(immediate.message) &&
-    immediate.message.role === 'toolResult' &&
+    immediate.message.role === "toolResult" &&
     isString(immediate.message.toolCallId) &&
     !callIds.includes(immediate.message.toolCallId) &&
     !callOwners.has(immediate.message.toolCallId)
@@ -94,7 +99,7 @@ const collectResults = (
   caps: DisclosureCaps,
   missing: Set<string>,
   resultParts: string[],
-  resultEntryIds: string[],
+  resultEntryIds: string[]
 ): string | undefined => {
   for (const [callIndex, callId] of callIds.entries()) {
     const resultMatch = resultsByCall.get(callId)?.[0];
@@ -110,7 +115,7 @@ const collectResults = (
 
     const resultMessage = resultMatch.entry.message;
     const call = calls[callIndex];
-    const expectedName = isString(call.name) ? call.name : 'unknown';
+    const expectedName = isString(call.name) ? call.name : "unknown";
 
     if (!isRecord(resultMessage) || resultMessage.toolName !== expectedName) {
       return `Tool result at context entry ${resultMatch.index} conflicts with call ${callId}.`;
@@ -125,14 +130,18 @@ const collectResults = (
       caps.policies,
       caps.redact,
       true,
-      caps.imageNonce,
+      caps.imageNonce
     );
 
     if (resultText) {
       resultParts.push(resultText);
     }
 
-    resultEntryIds.push(isString(resultMatch.entry.id) ? resultMatch.entry.id : String(resultMatch.index));
+    resultEntryIds.push(
+      isString(resultMatch.entry.id)
+        ? resultMatch.entry.id
+        : String(resultMatch.index)
+    );
   }
 
   return undefined;
@@ -147,7 +156,7 @@ const missingOutcome = (
   missing: Set<string>,
   resultParts: string[],
   resultEntryIds: string[],
-  caps: DisclosureCaps,
+  caps: DisclosureCaps
 ): ToolExchangeOutcome => {
   const { currentInvocationId } = caps;
 
@@ -159,8 +168,8 @@ const missingOutcome = (
 
   if (!pendingCurrentInvocation) {
     return {
-      bytes: byteLength([disclosed, ...resultParts].join('\n\n')),
-      kind: 'omitted',
+      bytes: byteLength([disclosed, ...resultParts].join("\n\n")),
+      kind: "omitted",
     };
   }
 
@@ -172,18 +181,18 @@ const missingOutcome = (
     caps.policies,
     caps.redact,
     caps.imageNonce,
-    disclosed,
+    disclosed
   );
 
   return {
     group: createGroup(
       index,
       [entryId, ...resultEntryIds],
-      'pending-invocation',
-      [pendingDisclosed ?? disclosed, ...resultParts].join('\n\n'),
-      true,
+      "pending-invocation",
+      [pendingDisclosed ?? disclosed, ...resultParts].join("\n\n"),
+      true
     ),
-    kind: 'group',
+    kind: "group",
   };
 };
 
@@ -201,15 +210,20 @@ export const toolExchangeGroup = (
     resultsByCall: Map<string, { entry: RecordValue; index: number }[]>;
   },
   consumedResultIndexes: Set<number>,
-  caps: DisclosureCaps,
+  caps: DisclosureCaps
 ): ToolExchangeOutcome => {
   const calls = toolCalls(message);
   const callIds = calls.map(toolCallId).filter(isString);
 
-  const adjacentFailure = adjacentResultMismatch(immediate, index, callIds, indexed.callOwners);
+  const adjacentFailure = adjacentResultMismatch(
+    immediate,
+    index,
+    callIds,
+    indexed.callOwners
+  );
 
   if (adjacentFailure) {
-    return { kind: 'invalid', message: adjacentFailure };
+    return { kind: "invalid", message: adjacentFailure };
   }
 
   const missing = new Set<string>();
@@ -225,25 +239,35 @@ export const toolExchangeGroup = (
     caps,
     missing,
     resultParts,
-    resultEntryIds,
+    resultEntryIds
   );
 
   if (matchFailure) {
-    return { kind: 'invalid', message: matchFailure };
+    return { kind: "invalid", message: matchFailure };
   }
 
   if (missing.size > 0) {
-    return missingOutcome(entry, index, entryId, disclosed, callIds, missing, resultParts, resultEntryIds, caps);
+    return missingOutcome(
+      entry,
+      index,
+      entryId,
+      disclosed,
+      callIds,
+      missing,
+      resultParts,
+      resultEntryIds,
+      caps
+    );
   }
 
   return {
     group: createGroup(
       index,
       [entryId, ...resultEntryIds],
-      'tool-exchange',
-      [disclosed, ...resultParts].join('\n\n'),
-      false,
+      "tool-exchange",
+      [disclosed, ...resultParts].join("\n\n"),
+      false
     ),
-    kind: 'group',
+    kind: "group",
   };
 };
