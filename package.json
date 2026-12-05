@@ -101,7 +101,8 @@
     "skills": [
       "./node_modules/@dietrichgebert/ponytail/skills",
       "./skills"
-    ]
+    ],
+    "prompts": ["./prompts/reviewed-change.md"]
   },
   "trustedDependencies": [
     "@code-yeongyu/comment-checker",

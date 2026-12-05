@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Use `/reviewed-change` to check a change against its requirements and review code quality separately.
+
 ## [3.1.0] - 2026-12-05
 
 ### Added
