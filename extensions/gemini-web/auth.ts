@@ -4,6 +4,7 @@
 // Licensed under the MIT License.
 
 import { randomUUID } from 'node:crypto';
+import { isRecord } from '../shared/guards.ts';
 import { constants } from 'node:fs';
 import { chmod, lstat, mkdir, open, rename, rm } from 'node:fs/promises';
 import { dirname } from 'node:path';
@@ -96,9 +97,6 @@ export function extractCookieFromAnyInput(input: string): { cookieHeader: string
   return { cookieHeader: text, detectedSlot };
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 export function parseAnyCookieInput(
   rawInput: string,

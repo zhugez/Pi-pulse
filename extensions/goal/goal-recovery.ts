@@ -1,3 +1,4 @@
+import { pidAlive } from "../shared/guards.ts";
 import { goalStoragePath, goalPoolSnapshotPath, ensureGoalStorageDirectory } from "./storage/goal-root.ts";
 import { commandPaths, type GoalCommands } from "./goal-controls.ts";
 /**
@@ -65,15 +66,6 @@ function safeLockName(goalId: string): string {
 	return goalId.replace(/[^A-Za-z0-9._-]/g, "_");
 }
 
-function pidAlive(pid: number): boolean {
-	if (!Number.isInteger(pid) || pid <= 0) return false;
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (err) {
-		return (err as NodeJS.ErrnoException).code === "EPERM";
-	}
-}
 
 function goalsDir(ctx: GoalFileContext): string {
 	return goalStoragePath(ctx, GOALS_DIR);

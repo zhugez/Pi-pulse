@@ -1,3 +1,4 @@
+import { isRecord } from "../shared/guards.ts";
 /**
  * Fast processing helpers for the local Pi extension suite.
  *
@@ -50,6 +51,3 @@ export function applyFastMode(
 	return { ...payload, service_tier: tier };
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}

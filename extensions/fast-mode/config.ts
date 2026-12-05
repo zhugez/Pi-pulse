@@ -1,3 +1,4 @@
+import { isRecord } from "../shared/guards.ts";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -25,9 +26,6 @@ export async function isFastModeEnabledByDefault(
 	}
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function isMissingFileError(error: unknown): boolean {
 	return isRecord(error) && error.code === "ENOENT";

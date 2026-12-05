@@ -1,3 +1,4 @@
+import { pidAlive } from "../../shared/guards.ts";
 import { goalStoragePath, ensureGoalStorageDirectory } from "./goal-root.ts";
 /**
  * Short per-goal filesystem lock (follow-up Stage 4).
@@ -41,15 +42,6 @@ function safeLockName(goalId: string): string {
 	return goalId.replace(/[^A-Za-z0-9._-]/g, "_");
 }
 
-function pidAlive(pid: number): boolean {
-	if (!Number.isInteger(pid) || pid <= 0) return false;
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (err) {
-		return (err as NodeJS.ErrnoException).code === "EPERM";
-	}
-}
 
 function readLockPayload(lockPath: string): { pid?: number; startedAt?: string } {
 	try {

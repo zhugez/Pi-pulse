@@ -1,3 +1,4 @@
+import { pidAlive } from "../shared/guards.ts";
 /**
  * Layered global goal settings (clean rewrite of PR #27).
  *
@@ -1029,15 +1030,6 @@ function sleepMs(ms: number): void {
 	Atomics.wait(buffer, 0, 0, ms);
 }
 
-function pidAlive(pid: number): boolean {
-	if (!Number.isInteger(pid) || pid <= 0) return false;
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (err) {
-		return (err as NodeJS.ErrnoException).code === "EPERM";
-	}
-}
 
 interface PathLock {
 	release(): void;

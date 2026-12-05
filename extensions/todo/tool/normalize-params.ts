@@ -1,3 +1,4 @@
+import { isRecord } from "../../shared/guards.ts";
 import type { TodoParams } from "./types.ts";
 
 /**
@@ -18,9 +19,6 @@ export function prepareTodoArguments(args: unknown): TodoParams {
 	return { ...args, tasks: decoded } as unknown as TodoParams;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /** A JSON string holding an array → that array; anything else unchanged. */
 function decodeArray(value: unknown): unknown {

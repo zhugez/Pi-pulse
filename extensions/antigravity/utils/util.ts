@@ -14,9 +14,7 @@ export function isExtraToolEnabled(tool: "SEARCH" | "IMAGE"): boolean {
   return antigravityEnv("NO_EXTRA_TOOLS") !== "1" && antigravityEnv(`NO_${tool}_TOOL`) !== "1";
 }
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+export { isRecord } from "../../shared/guards.ts";
 
 export function asString(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined;
