@@ -1,4 +1,4 @@
-import { Input, Key, matchesKey } from "@earendil-works/pi-tui";
+import { Input } from "@earendil-works/pi-tui";
 import type { Component, Focusable } from "@earendil-works/pi-tui";
 
 import { normalizeJevBaseUrl } from "../jev/base-url.ts";
@@ -7,6 +7,11 @@ import {
   renderJevProvider,
   setupActions,
 } from "./jev-provider-submenu-view.ts";
+import {
+  jevProviderSelection,
+  menuKeyOutcome,
+} from "./jev-provider-submenu/helpers.ts";
+import type { ResolvedJevSetupDeps } from "./jev-provider-submenu/helpers.ts";
 import {
   canReplaceWithEnteredKey,
   consumeSetupPlaintextWarning,
@@ -21,27 +26,12 @@ import type {
   JevProviderViewState,
 } from "./jev-setup-support.ts";
 import { MaskedInput } from "./masked-input.ts";
-import type { JevProviderSelection, JevSetupDeps } from "./types.ts";
+import type { JevSetupDeps } from "./types.ts";
 
 // Justified exception to the ~300-line guidance: one cohesive modal state machine.
 export class JevProviderSubmenu implements Component, Focusable {
   private readonly options: JevProviderSubmenuOptions;
-  private readonly deps: Required<
-    Omit<
-      JevSetupDeps,
-      | "modelRegistry"
-      | "resolveClassifierKey"
-      | "persistClassifierKey"
-      | "restoreClassifierKey"
-    >
-  > &
-    Pick<
-      JevSetupDeps,
-      | "modelRegistry"
-      | "resolveClassifierKey"
-      | "persistClassifierKey"
-      | "restoreClassifierKey"
-    >;
+  private readonly deps: ResolvedJevSetupDeps;
   private maskedInput: MaskedInput;
   private readonly textInput = new Input();
   private credentials: JevCredentials | undefined;
@@ -110,23 +100,16 @@ export class JevProviderSubmenu implements Component, Focusable {
 
     const actions = setupActions(this.viewState());
 
-    if (
-      matchesKey(keyData, Key.down) ||
-      keyData === "\u001B[B" ||
-      keyData === "\u001BOB"
-    ) {
-      this.selectedIndex = (this.selectedIndex + 1) % actions.length;
-    } else if (
-      matchesKey(keyData, Key.up) ||
-      keyData === "\u001B[A" ||
-      keyData === "\u001BOA"
-    ) {
-      this.selectedIndex =
-        (this.selectedIndex - 1 + actions.length) % actions.length;
-    } else if (matchesKey(keyData, Key.enter) || keyData === "\r") {
+    const outcome = menuKeyOutcome(keyData, this.selectedIndex, actions.length);
+
+    if (outcome === undefined) {
+      return;
+    }
+
+    if (outcome === "activate") {
       this.activate(actions[this.selectedIndex]);
     } else {
-      return;
+      this.selectedIndex = outcome;
     }
 
     this.options.tui.requestRender();
@@ -483,27 +466,9 @@ export class JevProviderSubmenu implements Component, Focusable {
       return false;
     }
 
-    return this.options.onSelection(this.selectionFor(credentials));
-  }
-
-  private selectionFor(credentials: JevCredentials): JevProviderSelection {
-    if (credentials.transport !== "typesafe-compatible") {
-      return { transport: credentials.transport };
-    }
-
-    const selection: JevProviderSelection = {
-      transport: credentials.transport,
-    };
-
-    if (this.baseUrl) {
-      selection.baseUrl = this.baseUrl;
-    }
-
-    if (this.providerId) {
-      selection.keyProvider = this.providerId;
-    }
-
-    return selection;
+    return this.options.onSelection(
+      jevProviderSelection(credentials, this.baseUrl, this.providerId)
+    );
   }
 
   private async clearStoredKey(): Promise<void> {
