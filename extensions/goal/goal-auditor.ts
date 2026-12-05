@@ -2,8 +2,8 @@ import { createAgentSession, SessionManager, SettingsManager, type ExtensionCont
 import type { GoalRecord, GoalTask, GoalTaskList } from "./goal-record.ts";
 import { countTaskSubtree } from "./goal-task-count.ts";
 import { loadGoalSettings, type GoalSettings } from "./goal-settings.ts";
-import { statusLabel } from "./goal-core.ts";
 import { parseAuditorDecision, recentNonEmptyLines, labelForReadOnlyTool, estimateAuditProgress, type AuditorProgress, type AuditorProgressCallback, type GoalAuditorResult } from "./goal-auditor/auditor-progress.ts";
+import { escapePromptPayload, minimalGoalMetadata } from "./goal-auditor/auditor-prompt-parts.ts";
 import { makeAuditorResourceLoader, resolveAuditorModel, resolveAuditorSessionModelOptions, modelLabel } from "./goal-auditor/auditor-model.ts";
 
 export { estimateAuditProgress, labelForReadOnlyTool, parseAuditorDecision, recentNonEmptyLines } from "./goal-auditor/auditor-progress.ts";
@@ -38,29 +38,6 @@ function taskSummaryBlock(taskList?: GoalTaskList | null): string {
 	const gate = taskList.blockCompletion && pending > 0 ? " | TASK GATE: pending tasks block completion" : "";
 	lines[0] = lines[0]! + gate;
 	return lines.join("\n");
-}
-
-/**
- * Escape operator/model-controlled payloads before interpolating them between
- * XML-ish delimiters in the auditor prompt, so a payload containing
- * `</objective>` (or other delimiter text) cannot close the block early and
- * have the remainder read as instructions. Entities stay human-readable.
- */
-function escapePromptPayload(value: string): string {
-	return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-/**
- * §61: goal metadata WITHOUT the objective or task tree — those appear exactly
- * once each in their own blocks. Replaces detailedSummary in the auditor prompt.
- */
-function minimalGoalMetadata(goal: GoalRecord): string {
-	return [
-		`Goal id: ${goal.id}`,
-		`Status: ${statusLabel(goal)}`,
-		`Mode: ${goal.sisyphus ? "sisyphus" : "regular"}`,
-		goal.tokenBudget ? `Lifetime spending cap: ${goal.tokenBudget} tokens (${goal.usage.tokensUsed} cumulatively used; not context occupancy)` : undefined,
-	].filter(Boolean).join("\n");
 }
 
 export function buildGoalAuditorPrompt(args: {
