@@ -1,5 +1,3 @@
-import { isRecordOf, isString } from "./content-utils.ts";
-import type { JsonValue } from "./content-utils.ts";
 import { AdvisorFollowUpCache } from "./follow-up.ts";
 import type {
   AdvisorFollowUpLookup,
@@ -7,197 +5,24 @@ import type {
 } from "./follow-up.ts";
 import { AdvisorJevLedgerState } from "./jev/ledger.ts";
 import type { AdvisorJevUsage } from "./jev/ledger.ts";
-import {
-  addAdvisorUsage,
-  emptyAdvisorUsageTotals,
-  formatAdvisorUsageStatus,
-  formatAdvisorUsageTotals,
-} from "./usage.ts";
+import { addAdvisorUsage, formatAdvisorUsageStatus } from "./usage.ts";
 import type { AdvisorUsageTotals } from "./usage.ts";
-
-export type GateDecision = "proceed" | "revise" | "blocked";
-
-export type ConsultationTrigger = "manual" | "executor-requested" | "turn-gate";
-
-export type GateTrigger =
-  "repeated-tool-call" | "completion-review" | "custom-rule";
-
-type AdvisorTrigger = ConsultationTrigger | GateTrigger;
-
-type ExecutionEffect = "continued" | "tool-blocked" | "session-blocked";
-
-export interface AdvisorInvocationRecord {
-  cost?: number;
-  decision?: GateDecision;
-  followUp?: boolean;
-  executionEffect: ExecutionEffect;
-  failure?: string;
-  kind: "markdown" | "gate";
-  model: string;
-  trigger: AdvisorTrigger;
-  usage?: unknown;
-}
-
-const WHITESPACE = /\s/u;
-
-const TIMESTAMP_KEYS = new Set([
-  "createdat",
-  "date",
-  "datetime",
-  "time",
-  "timestamp",
-  "updatedat",
-]);
-
-const REQUEST_ID_KEYS = new Set(["correlationid", "requestid", "traceid"]);
-
-const normalizedKey = (key: string) =>
-  key.replaceAll(/[-_]/gu, "").toLowerCase();
-
-const isVolatileKey = (key: string, keys: Set<string>) =>
-  keys.has(normalizedKey(key));
-
-const normalizeShellWhitespace = (command: string) => {
-  let result = "";
-  let quote: "'" | '"' | "`" | undefined;
-  let pendingSpace = false;
-
-  for (const char of command.trim()) {
-    if (quote) {
-      result += char;
-
-      if (char === quote) {
-        quote = undefined;
-      }
-
-      continue;
-    }
-
-    if (char === "'" || char === '"' || char === "`") {
-      if (pendingSpace && result) {
-        result += " ";
-      }
-
-      pendingSpace = false;
-      quote = char;
-      result += char;
-    } else if (WHITESPACE.test(char)) {
-      pendingSpace = true;
-    } else {
-      if (pendingSpace && result) {
-        result += " ";
-      }
-
-      pendingSpace = false;
-      result += char;
-    }
-  }
-
-  return result;
-};
-
-const normalizeString = (value: string) =>
-  value
-    .replaceAll(/\/(?:private\/)?tmp\/[^\s/]+/gu, "/tmp/<temporary>")
-    .replaceAll(/\/var\/folders\/[^\s/]+/gu, "/var/folders/<temporary>");
-
-export type NormalizedToolInput =
-  | JsonValue
-  | undefined
-  | NormalizedToolInput[]
-  | { [key: string]: NormalizedToolInput };
-
-export const normalizeToolInput = <Input>(
-  toolName: string,
-  input: Input
-): NormalizedToolInput => {
-  const visit = (
-    value: NormalizedToolInput,
-    key?: string
-  ): NormalizedToolInput => {
-    if (isString(value)) {
-      if (key && isVolatileKey(key, TIMESTAMP_KEYS)) {
-        return "<timestamp>";
-      }
-
-      if (key && isVolatileKey(key, REQUEST_ID_KEYS)) {
-        return "<request-id>";
-      }
-
-      const normalized = normalizeString(value);
-
-      return toolName === "bash" && key === "command"
-        ? normalizeShellWhitespace(normalized)
-        : normalized;
-    }
-
-    if (Array.isArray(value)) {
-      return value.map((item) => visit(item));
-    }
-
-    if (isRecordOf(value)) {
-      return Object.fromEntries(
-        Object.keys(value)
-          .toSorted()
-          .map((childKey) => [childKey, visit(value[childKey], childKey)])
-      );
-    }
-
-    return value;
-  };
-
-  // SAFETY: Pi tool inputs are JSON-decoded tool arguments, so the root value is already NormalizedToolInput-shaped.
-  return visit(input as Input & NormalizedToolInput);
-};
-
-export const normalizedToolSignature = <Input>(
-  toolName: string,
-  input: Input
-) => `${toolName}:${JSON.stringify(normalizeToolInput(toolName, input))}`;
-
-interface RepetitionState {
-  count: number;
-  interventions: number;
-  previousSignature?: string;
-}
-
-interface IssuedAdvice {
-  advice: string;
-  normalizedQuestion?: string;
-  trigger: ConsultationTrigger;
-}
-
-interface AdviceLedger {
-  draftConsultations: number;
-  issued: Map<string, IssuedAdvice>;
-  lastAdvice?: string;
-  outcomes: number;
-  pending: Set<string>;
-  reported: Set<string>;
-}
-
-interface UsageState {
-  invocations: AdvisorInvocationRecord[];
-  totals: AdvisorUsageTotals;
-}
-
-const freshRepetition = (): RepetitionState => ({
-  count: 0,
-  interventions: 0,
-});
-
-const freshAdviceLedger = (): AdviceLedger => ({
-  draftConsultations: 0,
-  issued: new Map(),
-  outcomes: 0,
-  pending: new Set(),
-  reported: new Set(),
-});
-
-const freshUsage = (): UsageState => ({
-  invocations: [],
-  totals: emptyAdvisorUsageTotals(),
-});
+import { normalizeToolInput, normalizedToolSignature } from "./session-state/tool-signature.ts";
+import type { NormalizedToolInput } from "./session-state/tool-signature.ts";
+import type { GateDecision, ConsultationTrigger, GateTrigger, AdvisorInvocationRecord } from "./session-state/types.ts";
+import {
+  claimTrackedFiles,
+  commitAdvice,
+  freshAdviceLedger,
+  issueAdvice,
+  reattachedAdviceFor,
+  reserveAdvice,
+} from "./session-state/advice-ledger.ts";
+import { freshRepetition, freshUsage } from "./session-state/initial-state.ts";
+import { formatSessionSummary } from "./session-state/summary.ts";
+export type { GateDecision, ConsultationTrigger, GateTrigger, AdvisorInvocationRecord };
+export { normalizeToolInput, normalizedToolSignature };
+export type { NormalizedToolInput };
 
 export class AdvisorSessionState {
   #repetition = freshRepetition();
@@ -372,87 +197,25 @@ export class AdvisorSessionState {
     draft = false,
     normalizedQuestion?: string
   ) {
-    const issued: IssuedAdvice = { advice, trigger };
-
-    if (normalizedQuestion) {
-      issued.normalizedQuestion = normalizedQuestion;
-    }
-
-    this.#ledger.issued.set(id, issued);
-    this.#ledger.lastAdvice = advice;
-
-    if (draft) {
-      this.#ledger.draftConsultations += 1;
-    }
+    issueAdvice(this.#ledger, id, advice, trigger, draft, normalizedQuestion);
   }
 
   /** Returns earlier advice for an exactly-matching normalized question. */
   reattachedAdviceFor(
     normalizedQuestion: string | undefined
   ): string | undefined {
-    if (!normalizedQuestion) {
-      return undefined;
-    }
-
-    for (const entry of this.#ledger.issued.values()) {
-      if (entry.normalizedQuestion === normalizedQuestion) {
-        return entry.advice;
-      }
-    }
-
-    return undefined;
+    return reattachedAdviceFor(this.#ledger, normalizedQuestion);
   }
   claimTrackedFiles(paths: string[]) {
-    const advice = this.#ledger.lastAdvice;
-
-    if (!advice || paths.length === 0) {
-      return false;
-    }
-
-    const mentioned = paths.every((path) => {
-      const escaped = path.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-
-      const boundary = `(^|[\\s"'\`()\\[])${
-        escaped
-      }(?=$|[\\s"'\`),;:!?\\]]|\\.(?=\\s|$))`;
-
-      return new RegExp(boundary, "u").test(advice);
-    });
-
-    if (!mentioned) {
-      return false;
-    }
-
-    this.#ledger.lastAdvice = undefined;
-
-    return true;
+    return claimTrackedFiles(this.#ledger, paths);
   }
 
   reserveAdvice(id: string) {
-    if (this.#ledger.reported.has(id) || this.#ledger.pending.has(id)) {
-      return;
-    }
-
-    const advice = this.#ledger.issued.get(id);
-
-    if (!advice) {
-      return;
-    }
-
-    this.#ledger.pending.add(id);
-
-    return advice;
+    return reserveAdvice(this.#ledger, id);
   }
 
   commitAdvice(id: string) {
-    if (!this.#ledger.pending.delete(id)) {
-      return false;
-    }
-
-    this.#ledger.reported.add(id);
-    this.#ledger.outcomes += 1;
-
-    return true;
+    return commitAdvice(this.#ledger, id);
   }
 
   releaseAdvice(id: string) {
@@ -470,46 +233,6 @@ export class AdvisorSessionState {
     this.commitAdvice(id);
 
     return advice;
-  }
-
-  #decisionsLine() {
-    const gates = this.#usage.invocations.filter(
-      (item) => item.kind === "gate"
-    );
-
-    const parts: string[] = [];
-
-    for (const decision of ["proceed", "revise", "blocked"] as const) {
-      const count = gates.filter((item) => item.decision === decision).length;
-
-      if (count > 0) {
-        parts.push(`${count} ${decision}`);
-      }
-    }
-
-    return parts.join(", ") || "none";
-  }
-
-  #countTrigger(trigger: AdvisorTrigger) {
-    return this.#usage.invocations.filter((item) => item.trigger === trigger)
-      .length;
-  }
-
-  #triggersLine() {
-    return (
-      (
-        [
-          "manual",
-          "executor-requested",
-          "turn-gate",
-          "repeated-tool-call",
-          "completion-review",
-          "custom-rule",
-        ] as const
-      )
-        .filter((trigger) => this.#countTrigger(trigger) > 0)
-        .join(", ") || "none"
-    );
   }
 
   recordJevFilterAllowed() {
@@ -557,41 +280,15 @@ export class AdvisorSessionState {
       return;
     }
 
-    const markdown = invocations.filter((item) => item.kind === "markdown");
-    const gates = invocations.filter((item) => item.kind === "gate");
-
-    const effects = (effect: ExecutionEffect) =>
-      invocations.filter((item) => item.executionEffect === effect).length;
-
-    const failures = invocations
-      .filter((item) => item.failure)
-      .map((item) => item.failure);
-
-    const models =
-      [...new Set(invocations.map((item) => item.model).filter(Boolean))].join(
-        ", "
-      ) || "unknown";
-
-    const budget =
-      limit === undefined
-        ? `${this.#consumedCalls} used; unlimited remaining`
-        : `${this.#consumedCalls} / ${limit} used; ${Math.max(0, limit - this.#consumedCalls)} remaining`;
-
-    return [
-      "[Session Advisor Summary]",
-      `Consultations: ${markdown.length} Markdown (${this.#countTrigger("manual")} manual, ${this.#countTrigger("executor-requested")} executor-requested), automatic gates: ${gates.length}`,
-      `Triggers: ${this.#triggersLine()}`,
-      `Models: ${models}`,
-      `Budget: ${budget}`,
-      `Usage: ${formatAdvisorUsageTotals(totals)}`,
-      `Markdown advice: ${markdown.length} responses (${this.#ledger.draftConsultations} with drafts)`,
-      `Follow-ups: ${markdown.filter((item) => item.followUp).length}`,
-      `Outcome reports: ${this.#ledger.outcomes}`,
-      `Gate decisions: ${this.#decisionsLine()}`,
-      `Loop matching: normalized tool signatures; ${this.#repetition.interventions} gate intervention${this.#repetition.interventions === 1 ? "" : "s"}`,
-      `Execution effects: ${effects("tool-blocked")} tool blocked, ${effects("session-blocked")} sessions blocked, ${effects("continued")} continued`,
-      `Failures: ${failures.length ? failures.join(", ") : "none"}`,
-      ...jevLines,
-    ].join("\n");
+    return formatSessionSummary({
+      consumedCalls: this.#consumedCalls,
+      draftConsultations: this.#ledger.draftConsultations,
+      interventions: this.#repetition.interventions,
+      invocations,
+      jevLines,
+      limit,
+      outcomes: this.#ledger.outcomes,
+      totals,
+    });
   }
 }
