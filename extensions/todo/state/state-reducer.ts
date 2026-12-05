@@ -2,6 +2,8 @@ import type { Task, TaskAction, TaskMutationParams, TaskStatus } from "../tool/t
 import { isTransitionValid } from "./invariants.ts";
 import type { TaskState } from "./state.ts";
 import { detectCycle } from "./task-graph.ts";
+import { taskChanged } from "./task-changed.ts";
+import { isRecord } from "../../shared/guards.ts";
 
 /**
  * Reducer outcome. Closed tagged union — adding a new action requires extending
@@ -55,8 +57,7 @@ function errorResult(state: TaskState, message: string): ApplyResult {
 const BATCH_ITEM_FIELDS = ["description", "activeForm", "blockedBy", "owner", "metadata"] as const;
 
 function asCreateItem(value: unknown): TaskMutationParams | undefined {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-	return value as TaskMutationParams;
+	return isRecord(value) ? (value as TaskMutationParams) : undefined;
 }
 
 function buildCreatedTask(id: number, spec: TaskMutationParams, subject: string): Task {
@@ -88,40 +89,6 @@ function validateCreateBlockedBy(
 		if (depTask.status === "deleted") return `blockedBy: #${dep} is deleted`;
 	}
 	return undefined;
-}
-
-function sameNumberList(a: number[] | undefined, b: number[] | undefined): boolean {
-	const x = a ?? [];
-	const y = b ?? [];
-	return x.length === y.length && x.every((v, i) => v === y[i]);
-}
-
-function sameRecord(a: Record<string, unknown> | undefined, b: Record<string, unknown> | undefined): boolean {
-	return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-}
-
-/**
- * Did this `update` change anything? Compares the task before/after the params
- * are applied. A no-effect update — `status` set to its current value, or any
- * field re-sent unchanged — returns false, letting the response envelope say
- * "No change" instead of "Updated #N". Without this, a no-op update is
- * indistinguishable from a real mutation, which can drive a model to re-issue
- * the same call in a loop.
- *
- * blockedBy is order-sensitive (the reducer preserves insertion order);
- * metadata round-trips through JSON persistence, so JSON-equality is the
- * operative notion of "changed".
- */
-function taskChanged(before: Task, after: Task): boolean {
-	return (
-		before.subject !== after.subject ||
-		before.status !== after.status ||
-		before.description !== after.description ||
-		before.activeForm !== after.activeForm ||
-		before.owner !== after.owner ||
-		!sameNumberList(before.blockedBy, after.blockedBy) ||
-		!sameRecord(before.metadata, after.metadata)
-	);
 }
 
 /**
