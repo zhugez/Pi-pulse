@@ -1,136 +1,21 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext } from '@earendil-works/pi-coding-agent';
-import {
-  ANTIGRAVITY_IMAGE_API,
-  ANTIGRAVITY_IMAGE_MODELS,
-  generateAntigravityImages,
-} from "./image/native.js";
-
-// Namespace import: Oh My Pi rewrites this specifier onto bundled pi-ai, which
-// does not export registerApiProvider. A static named import fails plugin load.
-import * as piAiCompat from "@earendil-works/pi-ai/compat";
-import {
-  activateAccount,
-  isAccountRotationEnabled,
-  listAccounts,
-  migrateLegacyAntigravityAuth,
-  rememberAccount,
-  removeAccount,
-  setAccountRotation,
-  refreshRememberedAccount,
-} from "./auth/accounts.js";
-import { getApiKey, loginAntigravity } from './auth/oauth.js';
+import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { ANTIGRAVITY_IMAGE_API, ANTIGRAVITY_IMAGE_MODELS, generateAntigravityImages } from "./image/native.js";
+import { activateAccount, isAccountRotationEnabled, listAccounts, migrateLegacyAntigravityAuth, removeAccount, setAccountRotation, refreshRememberedAccount } from "./auth/accounts.js";
+import { getApiKey } from "./auth/oauth.js";
 import { DEFAULT_ENDPOINT } from "./client/client.js";
-import { getLastDiagnostics, runWithDiagnostics } from "./diagnostics/diagnostics.js";
+import { getLastDiagnostics } from "./diagnostics/diagnostics.js";
 import { generateAntigravityImage, parseImageCommandArgs } from "./image/image.js";
 import { executeAntigravitySearch, parseSearchCommandArgs } from "./search/search.js";
-import {
-  applyAntigravityCatalog,
-  getCurrentAntigravityCatalog,
-  PROVIDER_ID,
-  PROVIDER_NAME,
-} from "./models/models.js";
+import { applyAntigravityCatalog, getCurrentAntigravityCatalog, PROVIDER_ID, PROVIDER_NAME } from "./models/models.js";
 import { resolvedCatalog } from "./models/grouping.js";
-import {
-  discoverAntigravityModels,
-  hydrateAntigravityCatalog,
-  refreshAntigravityModels,
-} from "./models/discovery.js";
+import { discoverAntigravityModels, hydrateAntigravityCatalog, refreshAntigravityModels } from "./models/discovery.js";
 import { ANTIGRAVITY_API, streamAntigravity } from "./stream/stream.js";
-import {
-  fetchAccountUsage,
-  formatModelsList,
-  formatUsageSummary,
-  resolveApiKeyFromContext,
-} from "./usage/usage.js";
+import { formatModelsList, formatUsageSummary, resolveApiKeyFromContext } from "./usage/usage.js";
 import { redactSecrets, maskEmail } from "./utils/security.js";
-
-/**
- * Pi's interactive `notify` writes into the chat transcript. `console.log` in that
- * mode prints to the raw terminal and paints over the TUI. Use one channel only.
- */
-function emitCommandOutput(
-  ctx: ExtensionCommandContext,
-  text: string,
-  type: "info" | "warning" | "error" = "info",
-): void {
-  if (ctx.hasUI) {
-    ctx.ui.notify(text, type);
-    return;
-  }
-  if (type === "warning" || type === "error") console.error(text);
-  else console.log(text);
-}
-
-async function loginAndRemember(
-  callbacks: Parameters<typeof loginAntigravity>[0],
-): ReturnType<typeof loginAntigravity> {
-  const credentials = await loginAntigravity(callbacks);
-  rememberAccount(credentials);
-  return credentials;
-}
-
-async function withUsage(
-  ctx: ExtensionCommandContext,
-  fn: (usage: Awaited<ReturnType<typeof fetchAccountUsage>>) => string,
-): Promise<void> {
-  try {
-    const apiKey = await resolveApiKeyFromContext(ctx);
-    if (!apiKey) {
-      emitCommandOutput(
-        ctx,
-        `No Antigravity credentials. Run /login ${PROVIDER_ID} first.`,
-        "warning",
-      );
-      return;
-    }
-    if (ctx.hasUI) ctx.ui.notify("Fetching Antigravity usage…", "info");
-    const usage = await runWithDiagnostics(() => fetchAccountUsage(apiKey));
-    emitCommandOutput(ctx, fn(usage));
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    emitCommandOutput(ctx, `Antigravity usage failed: ${msg}`, "warning");
-  }
-}
-
-type CompatApiProviderRegistrar = (provider: {
-  api: typeof ANTIGRAVITY_API;
-  stream: typeof streamAntigravity;
-  streamSimple: typeof streamAntigravity;
-}) => void;
-
-type CompatImagesProviderRegistrar = (provider: {
-  api: typeof ANTIGRAVITY_IMAGE_API;
-  generateImages: typeof generateAntigravityImages;
-}) => void;
-
-/**
- * Pi dispatches custom APIs through the compat registry. Oh My Pi does not
- * export `registerApiProvider` and registers the stream inside `registerProvider`.
- */
-function registerCompatApiProvider(): void {
-  const register = (piAiCompat as { registerApiProvider?: CompatApiProviderRegistrar })
-    .registerApiProvider;
-  if (typeof register === "function") {
-    register({
-      api: ANTIGRAVITY_API,
-      stream: streamAntigravity,
-      streamSimple: streamAntigravity,
-    });
-  }
-  const registerImages = (
-    piAiCompat as unknown as {
-      registerImagesApiProvider?: CompatImagesProviderRegistrar;
-    }
-  ).registerImagesApiProvider;
-  if (typeof registerImages === "function") {
-    registerImages({
-      api: ANTIGRAVITY_IMAGE_API,
-      generateImages: generateAntigravityImages,
-    });
-  }
-}
+import { emitCommandOutput, loginAndRemember, withUsage } from "./commands/helpers.js";
+import { registerCompatApiProvider } from "./stream/compat-registration.js";
 
 export default function (pi: ExtensionAPI): void {
   registerCompatApiProvider();
