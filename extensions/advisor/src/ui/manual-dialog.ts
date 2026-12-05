@@ -1,15 +1,19 @@
 import { Editor, Key, matchesKey } from "@earendil-works/pi-tui";
 import type {
   Component,
-  EditorTheme,
   Focusable,
   Keybindings,
   KeyId,
 } from "@earendil-works/pi-tui";
 
-import { clampGitContextLevel, GIT_CONTEXT_LEVELS } from "../git.ts";
 import type { GitContextLevel } from "../git.ts";
 import { renderManualAdvisorDialog } from "./manual-dialog-render.ts";
+import {
+  manualDialogEditorTheme,
+  manualDialogGitLevels,
+  nextManualDialogFocus,
+} from "./manual-dialog/dialog-setup.ts";
+import type { ManualDialogState } from "./manual-dialog/dialog-setup.ts";
 import {
   isCancelKey,
   isShiftTab,
@@ -21,12 +25,6 @@ import type {
   ManualAdvisorFocus,
   ManualAdvisorRequest,
 } from "./types.ts";
-
-interface ManualDialogState {
-  completed: boolean;
-  focused: boolean;
-  submitting: boolean;
-}
 
 /** The small, non-persistent /advisor-manual form; callers own budget and consultation decisions. */
 export class ManualAdvisorDialog implements Component, Focusable {
@@ -54,26 +52,9 @@ export class ManualAdvisorDialog implements Component, Focusable {
 
   constructor(options: ManualAdvisorDialogOptions) {
     this.options = options;
-    // Show the configured default first, followed by progressively narrower
-    // choices. That makes Down do the useful thing from the initial selection
-    // while the configured level remains the hard ceiling.
-    this.gitLevels = GIT_CONTEXT_LEVELS.filter(
-      (level) => clampGitContextLevel(level, options.gitContext) === level
-    ).toReversed();
+    this.gitLevels = manualDialogGitLevels(options.gitContext);
     this.gitIndex = Math.max(0, this.gitLevels.indexOf(options.gitContext));
-
-    const editorTheme: EditorTheme = {
-      borderColor: (text) => options.theme.fg("border", text),
-      selectList: {
-        description: (text) => options.theme.fg("muted", text),
-        noMatch: (text) => options.theme.fg("warning", text),
-        scrollInfo: (text) => options.theme.fg("dim", text),
-        selectedPrefix: (text) => options.theme.fg("accent", text),
-        selectedText: (text) => options.theme.fg("accent", text),
-      },
-    };
-
-    this.editor = new Editor(options.tui, editorTheme);
+    this.editor = new Editor(options.tui, manualDialogEditorTheme(options.theme));
     this.editor.setText(options.initialMessage ?? "");
     this.editor.onChange = () => options.tui.requestRender();
     this.editor.onSubmit = (message) => this.submit(message);
@@ -258,10 +239,7 @@ export class ManualAdvisorDialog implements Component, Focusable {
   }
 
   private changeFocus(direction: -1 | 1): void {
-    const targets: ManualAdvisorFocus[] = ["editor", "git", "actions"];
-    const current = targets.indexOf(this.focusTarget);
-    this.focusTarget =
-      targets[(current + direction + targets.length) % targets.length];
+    this.focusTarget = nextManualDialogFocus(this.focusTarget, direction);
     this.updateEditorFocus();
     this.options.tui.requestRender();
   }
