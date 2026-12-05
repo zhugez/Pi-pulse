@@ -8,15 +8,12 @@ import {
 } from "../config/state.ts";
 import { loadConfig } from "../config/storage.ts";
 import type { AdvisorFollowUpPayload } from "../follow-up.ts";
-import { notifyHerdrAdvisorFailure } from "../herdr.ts";
 import {
   ADVISOR_STREAM_UPDATE_INTERVAL_MS,
   createCoalescedUpdate,
 } from "../model-stream.ts";
-import { advisorUsageCost } from "../usage.ts";
 import { advisorOutputSchema } from "./advisor-output.ts";
 import { assertAdvisorFollowUpPrivacy } from "./consultation.ts";
-import { notifyLocalFailure, updateAdvisorUsageStatus } from "./gate-policy.ts";
 import { normalizeScreeningQuestion } from "./jev-filter.ts";
 import { sameModelAdvisorDisabled } from "./model-access.ts";
 import {
@@ -26,6 +23,10 @@ import {
   sameModelNoticeFor,
   skippedSameModelResult,
 } from "./register-ask-advisor/guards.ts";
+import {
+  recordAskAdvisorFailure,
+  recordAskAdvisorSuccess,
+} from "./register-ask-advisor/outcome.ts";
 import {
   ASK_ADVISOR_DESCRIPTION,
   ASK_ADVISOR_PROMPT_GUIDELINES,
@@ -228,24 +229,7 @@ export const registerAskAdvisorTool = ({
           );
 
           flushUpdate();
-          session.issueAdvice(
-            result.adviceId,
-            result.markdown,
-            result.trigger,
-            Boolean(result.draftBytes),
-            normalizedQuestion
-          );
-          session.recordInvocation({
-            cost: advisorUsageCost(result.usage),
-            executionEffect: "continued",
-            followUp: result.followUp,
-            kind: "markdown",
-            model: result.model,
-            trigger: "executor-requested",
-            usage: result.usage,
-          });
-
-          updateAdvisorUsageStatus(ctx, session);
+          recordAskAdvisorSuccess(ctx, session, result, normalizedQuestion);
 
           return advisorSuccessResponse(
             result,
@@ -259,19 +243,12 @@ export const registerAskAdvisorTool = ({
           // original error because this path is also used for provider failures.
           coalescedUpdate.flush();
 
-          const message =
-            error instanceof Error ? error.message : String(error);
-
-          session.recordInvocation({
-            executionEffect: "continued",
-            failure: "provider-error",
-            kind: "markdown",
-            model: followUp?.payload.model ?? advisorRef,
-            trigger: "executor-requested",
-          });
-          updateAdvisorUsageStatus(ctx, session);
-          notifyLocalFailure(ctx, message);
-          notifyHerdrAdvisorFailure("Advisor consultation failed", message);
+          recordAskAdvisorFailure(
+            ctx,
+            session,
+            followUp?.payload.model ?? advisorRef,
+            error
+          );
           throw error;
         } finally {
           finishHerdrActivity();
