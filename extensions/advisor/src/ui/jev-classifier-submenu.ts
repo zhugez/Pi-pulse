@@ -1,4 +1,3 @@
-import type { ClassifierModel } from "@earendil-works/pi-ai";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Input, Key, matchesKey } from "@earendil-works/pi-tui";
 import type {
@@ -16,8 +15,16 @@ import {
   writeJevClassifierKey,
 } from "../jev/classifier-key-store.ts";
 import type { JevClassifierKeySnapshot } from "../jev/classifier-key-store.ts";
-import { classifyWithJev } from "../jev/classifier.ts";
-import { nativeScreeningQuestions } from "../jev/questions.ts";
+import {
+  classifierChoices,
+  jevKeyChoices,
+  verifyClassifier,
+} from "./jev-classifier-submenu/choices.ts";
+import type { Choice } from "./jev-classifier-submenu/choices.ts";
+import {
+  renderClassifierKeyEntry,
+  renderClassifierList,
+} from "./jev-classifier-submenu/view.ts";
 import { MaskedInput } from "./masked-input.ts";
 import type {
   JevClassifierRegistryAccess,
@@ -36,13 +43,6 @@ interface Options {
   restoreKey?: (previous: JevClassifierKeySnapshot) => Promise<boolean>;
   theme: Theme;
   tui: RenderRequester;
-}
-
-interface Choice {
-  action: "classifier" | "use-key" | "replace-key";
-  label: string;
-  model?: ClassifierModel<string>;
-  ref: string;
 }
 
 export class JevClassifierSubmenu implements Component, Focusable {
@@ -76,21 +76,15 @@ export class JevClassifierSubmenu implements Component, Focusable {
   }
   render(width: number): string[] {
     const { theme } = this.options;
-    const border = theme.fg("border", "─".repeat(Math.max(1, width)));
 
     if (this.mode === "key") {
-      return [
-        border,
-        theme.fg("accent", theme.bold("Jev API Key")),
-        "",
-        this.notice ?? "Enter a new TypeSafe Jev API key:",
-        `  ${this.keyInput?.render(Math.max(1, width - 4))[0] ?? ""}`,
-        "",
+      return renderClassifierKeyEntry(
+        theme,
+        width,
+        this.notice,
+        this.keyInput,
         this.failClosedKeyMode
-          ? "Key restore failed. Re-enter and verify a valid Jev key."
-          : "Enter to verify · Esc to cancel",
-        border,
-      ];
+      );
     }
 
     const query = this.search.getValue().trim().toLowerCase();
@@ -106,19 +100,15 @@ export class JevClassifierSubmenu implements Component, Focusable {
         `${index === this.selectedIndex ? "›" : " "} ${choice.label}`
     );
 
-    return [
-      border,
-      theme.fg("accent", theme.bold("Jev classifier")),
-      "",
+    return renderClassifierList(
+      theme,
+      width,
       this.mode === "loading"
-        ? "Loading Pi classifier catalog…"
-        : `Search: ${this.search.render(Math.max(1, width - 10))[0]}`,
-      ...(this.notice ? [this.notice] : []),
-      ...rows.slice(0, 10),
-      "",
-      "↑/↓ move · Enter select · Esc cancel",
-      border,
-    ];
+        ? undefined
+        : this.search.render(Math.max(1, width - 10))[0],
+      this.notice,
+      rows
+    );
   }
 
   handleInput(data: string): void {
@@ -167,37 +157,13 @@ export class JevClassifierSubmenu implements Component, Focusable {
       const models =
         await this.options.modelRegistry.getAvailableOfType("classifier");
 
-      this.choices = (models ?? []).map((model: ClassifierModel<string>) => ({
-        action: "classifier" as const,
-        label: `${this.options.modelRegistry?.getProviderDisplayName(model.provider) ?? model.provider} / ${model.id} (${JevClassifierSubmenu.rates(model)})`,
-        model,
-        ref: `${model.provider}/${model.id}`,
-      }));
+      this.choices = classifierChoices(models, this.options.modelRegistry);
 
       const stored = await (
         this.options.resolveStoredKey ?? readJevClassifierKey
       )();
 
-      if (stored.key) {
-        this.choices.push(
-          {
-            action: "use-key",
-            label: "Jev API Key (use stored key)",
-            ref: JEV_API_KEY_CLASSIFIER,
-          },
-          {
-            action: "replace-key",
-            label: "Replace Jev API Key…",
-            ref: JEV_API_KEY_CLASSIFIER,
-          }
-        );
-      } else {
-        this.choices.push({
-          action: "replace-key",
-          label: "Jev API Key… (enter TypeSafe key)",
-          ref: JEV_API_KEY_CLASSIFIER,
-        });
-      }
+      this.choices.push(...jevKeyChoices(Boolean(stored.key)));
 
       this.mode = "list";
       this.loaded.resolve(true);
@@ -217,14 +183,6 @@ export class JevClassifierSubmenu implements Component, Focusable {
 
   whenLoaded() {
     return this.loaded.promise;
-  }
-
-  private static rates(model: ClassifierModel<string>) {
-    const rates = model.cost;
-
-    return rates.input === 0 && rates.output === 0
-      ? "$0/M tokens"
-      : `$${rates.input}/$${rates.output} per Mtok`;
   }
 
   private async choose(choice: Choice) {
@@ -257,7 +215,7 @@ export class JevClassifierSubmenu implements Component, Focusable {
     this.options.tui.requestRender();
 
     try {
-      await this.verify(choice.model);
+      await verifyClassifier(this.options.modelRegistry, choice.model);
       const saved = this.save({ classifier: choice.ref, transport: "auto" });
 
       if (!saved) {
@@ -270,29 +228,6 @@ export class JevClassifierSubmenu implements Component, Focusable {
     }
 
     this.options.tui.requestRender();
-  }
-
-  private async verify(model: ClassifierModel<string>, apiKey?: string) {
-    if (!this.options.modelRegistry) {
-      throw new Error("Pi classifier registry is unavailable.");
-    }
-
-    const state = {
-      recent_conversation: "Classifier verification check.",
-      role: "executor",
-    };
-
-    const result = await classifyWithJev(
-      { modelRegistry: this.options.modelRegistry, signal: undefined },
-      `${model.provider}/${model.id}`,
-      state,
-      nativeScreeningQuestions,
-      { apiKey }
-    );
-
-    if (!result.answers.self_answerable || !result.answers.stakes) {
-      throw new Error("Classifier returned an incomplete verification result.");
-    }
   }
 
   private async verifyKey() {
@@ -337,7 +272,7 @@ export class JevClassifierSubmenu implements Component, Focusable {
     this.options.tui.requestRender();
 
     try {
-      await this.verify(model, candidate);
+      await verifyClassifier(this.options.modelRegistry, model, candidate);
 
       const stored = await (this.options.persistKey ?? writeJevClassifierKey)(
         candidate
@@ -417,7 +352,7 @@ export class JevClassifierSubmenu implements Component, Focusable {
     this.options.tui.requestRender();
 
     try {
-      await this.verify(model, key);
+      await verifyClassifier(this.options.modelRegistry, model, key);
 
       if (
         !this.save({ classifier: JEV_API_KEY_CLASSIFIER, transport: "auto" })
