@@ -2,9 +2,15 @@
 
 ## Unreleased
 
+## [3.3.0] - 2026-12-06
+
 ### Added
 
 - Use `rust-engineering` for Rust changes that need ownership, API, Cargo, or safety checks.
+
+### Changed
+
+- Large extension files are split into smaller modules, and shared helpers are reused across extensions. Commands, tools and settings work as before.
 
 ## [3.2.0] - 2026-12-05
 
