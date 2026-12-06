@@ -61,6 +61,14 @@ A model that repeats the same call with identical arguments is not making progre
 - **Never blocks nested calls** (`ctx.executeTool` / codemode subcalls), which cannot re-plan mid-script.
 - **Toggle**: `PI_LOOP_GUARD=0`.
 
+### Stuck detector (Clef Flash)
+
+After 3 consecutive failed tool calls (then 6, 9, …), this asks Cloudflare's Clef Flash decision model whether the agent keeps repeating the same failing approach. Healthy sessions never call it.
+
+- **Advisory**: when P(stuck) is at least the threshold, the tool result gets a `[clef-stuck]` banner and you get a warning. Nothing is blocked, and a classifier error is ignored.
+- **Needs**: the `cloudflare-workers-ai` provider with `CLOUDFLARE_API_KEY` and `CLOUDFLARE_ACCOUNT_ID`. Workers AI includes 10,000 neurons a day; Clef Flash costs $0.038 per million input tokens.
+- **Toggle**: `CLEF_STUCK=0`. Tune with `CLEF_STUCK_AFTER` (default 3) and `CLEF_STUCK_THRESHOLD` (default 0.8).
+
 ### Subdirectory context
 
 Pi loads `AGENTS.md` (or `CLAUDE.md`) only from the agent directory, the working directory and its parents. When the model reads a file deeper in the tree, this appends the context files of the directories between the working directory and that file to the read result.

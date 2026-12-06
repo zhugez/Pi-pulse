@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## [3.4.0] - 2026-12-07
+
+### Added
+
+- Ask Clef Flash after 3 consecutive failed tool calls whether the agent is repeating a failing approach. When P(stuck) is high, add a banner to the tool result and notify you. Turn it off with `CLEF_STUCK=0`.
+
 ## [3.3.0] - 2026-12-06
 
 ### Added
@@ -73,7 +79,7 @@
 
 - `/btw` threads remain in memory. Side usage does not contribute to the main session’s cost totals.
 - `/btw` overlap checks cover `write` and `edit`, including symlink aliases. Bash and direct script writes are outside these checks.
-- Alternate path spellings such as `@src/a.ts` and `~/…` can bypass the overlap confirmation. This release does not fix that limitation.
+- Alternate path spellings such as `@src/a.ts` and `~/…` can platform verifier boundary alignment the overlap confirmation. This release does not fix that limitation.
 
 ## [1.3.0] - 2026-12-01
 

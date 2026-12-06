@@ -1,6 +1,6 @@
 {
   "name": "pi-pulse",
-  "version": "3.3.0",
+  "version": "3.4.0",
   "description": "A growing collection of crafted extensions for Pi Coding Agent",
   "keywords": [
     "antigravity",
@@ -72,6 +72,7 @@
     "extensions": [
       "./extensions/startup-entry.ts",
       "./extensions/loop-guard/index.ts",
+      "./extensions/clef-stuck/index.ts",
       "./extensions/comment-checker/index.ts",
       "./extensions/crap/index.ts",
       "./extensions/mutator/index.ts",
