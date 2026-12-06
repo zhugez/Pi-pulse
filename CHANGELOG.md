@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [3.4.0] - 2026-12-07
+
 ### Added
 
 - Ask Clef Flash after 3 consecutive failed tool calls whether the agent is repeating a failing approach. When P(stuck) is high, add a banner to the tool result and notify you. Turn it off with `CLEF_STUCK=0`.
