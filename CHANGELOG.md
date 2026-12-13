@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## [3.4.1] - 2026-12-14
+
+### Fixed
+
+- Advisor now saves the model and reasoning level you select and uses them for the next consultation.
+- Pressing Enter immediately after a search in `/advisor-models` now selects the matching model instead of the previous result.
+
 ## [3.4.0] - 2026-12-07
 
 ### Added
