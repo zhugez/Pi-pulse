@@ -1,10 +1,6 @@
 import {
-  advisorEffortRef,
-  advisorFallbackModelRef,
-  advisorRef,
-  executorEffortRef,
-  executorRef,
   getPersistedModelRefs,
+  modelRefs,
   setAdvisorEffortRef,
   setAdvisorFallbackModelRef,
   setAdvisorRef,
@@ -38,13 +34,13 @@ export const registerModelCommands = (runtime: CommandRuntime) => {
       const persisted = getPersistedModelRefs();
 
       const selection = await selectAdvisorModels(ctx, {
-        advisor: persisted.advisor ? advisorRef : "",
-        advisorEffort: advisorEffortRef,
-        advisorFallbackModel: advisorFallbackModelRef,
+        advisor: persisted.advisor ? modelRefs.advisor : "",
+        advisorEffort: modelRefs.advisorEffort,
+        advisorFallbackModel: modelRefs.advisorFallbackModel,
         executor:
           runtime.pendingExecutorModelRef ??
-          (persisted.executor ? executorRef : ""),
-        executorEffort: executorEffortRef,
+          (persisted.executor ? modelRefs.executor : ""),
+        executorEffort: modelRefs.executorEffort,
         selectAdvisor: true,
         selectExecutor: true,
       });

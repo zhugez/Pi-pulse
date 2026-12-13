@@ -6,6 +6,59 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+test('Advisor saves consecutive model switches through the Pi loader, even before a repaint', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'pi-pulse-advisor-'));
+  const prior = process.env.PI_CODING_AGENT_DIR;
+  t.after(() => {
+    if (prior === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = prior;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  process.env.PI_CODING_AGENT_DIR = dir;
+  const { discoverAndLoadExtensions } = await import('@earendil-works/pi-coding-agent');
+  const path = fileURLToPath(new URL('../extensions/advisor/extensions/index.ts', import.meta.url));
+  const { extensions, errors, runtime } = await discoverAndLoadExtensions([path], dir, dir);
+  assert.deepEqual(errors, []);
+  runtime.getActiveTools = () => [];
+  const command = extensions[0].commands.get('advisor-models');
+  const file = join(dir, 'advisor.json');
+  const models = ['old', 'claude-opus-5-5'].map((id) => ({ provider: 'claude-cli', id }));
+  writeFileSync(file, JSON.stringify({ advisor: 'claude-cli/old', advisorEffort: 'low', alwaysOn: false }));
+
+  for (const [id, effort] of [['claude-opus-5-5', 'high'], ['old', 'low']]) {
+    const searches = ['', id, ''];
+    const levels = ['Default (Model Default)', effort];
+    await command.handler('', {
+      cwd: dir,
+      hasUI: true,
+      modelRegistry: { getAvailable: () => models },
+      ui: {
+        notify: (message, level) => assert.notEqual(level, 'error', message),
+        select: () => levels.shift(),
+        custom: (create) => {
+          let selected;
+          const picker = create({ requestRender() {} }, {}, { matches: () => false }, (value) => { selected = value; });
+          for (const char of searches.shift()) picker.handleInput(char);
+          picker.handleInput('\r');
+          return selected;
+        },
+      },
+    });
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), {
+      advisor: `claude-cli/${id}`,
+      advisorEffort: effort,
+      alwaysOn: false,
+    });
+
+    // Stop at model resolution so the test never contacts a provider.
+    const ask = extensions[0].tools.get('ask_advisor').definition;
+    const ctx = { cwd: dir, modelRegistry: { find: () => undefined } };
+    await assert.rejects(ask.execute(id, {}, undefined, undefined, ctx), {
+      message: `Advisor model not found: claude-cli/${id}`,
+    });
+  }
+});
+
 test('Traceveil command and skill load through Pi without an installed Traceveil binary', () => {
   const agentDir = mkdtempSync(join(tmpdir(), 'pi-pulse-traceveil-load-'));
   try {

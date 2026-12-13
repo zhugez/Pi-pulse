@@ -6,7 +6,7 @@ import type {
 import { Text } from "@earendil-works/pi-tui";
 import type { Box } from "@earendil-works/pi-tui";
 
-import { executorRef, getAdvisorSettings } from "../config/state.ts";
+import { getAdvisorSettings, modelRefs } from "../config/state.ts";
 import type { ScoutLifecycleEvent } from "../scout.ts";
 import { DOCK_ICON, dockBadge } from "../../../shared/dock-badge.ts";
 import { uiAction, uiAvailable } from "../ui-guard.ts";
@@ -37,7 +37,7 @@ export const scoutDetailsFromEvent = (
 
   if (event.type === "cancelled") {
     return {
-      model: previous ? previous.model : executorRef,
+      model: previous ? previous.model : modelRefs.executor,
       status: "cancelled",
     };
   }

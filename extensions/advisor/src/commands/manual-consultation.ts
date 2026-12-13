@@ -1,6 +1,6 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { advisorRef } from "../config/state.ts";
+import { modelRefs } from "../config/state.ts";
 import { isString } from "../content-utils.ts";
 import type { GitContextLevel } from "../git.ts";
 import { notifyHerdrAdvisorFailure } from "../herdr.ts";
@@ -107,7 +107,7 @@ export const startManualConsultation = async (
       executionEffect: "continued",
       followUp,
       kind: "markdown",
-      model: model ?? advisorRef,
+      model: model ?? modelRefs.advisor,
       trigger: "manual",
       usage,
     });
@@ -128,7 +128,7 @@ export const startManualConsultation = async (
 
     const details: ManualResultDetails = {
       adviceId,
-      advisor: model ?? advisorRef,
+      advisor: model ?? modelRefs.advisor,
       agentRulesBytes,
       followUp,
       preferenceBytes,
@@ -170,7 +170,7 @@ export const startManualConsultation = async (
       executionEffect: "continued",
       failure: "provider-error",
       kind: "markdown",
-      model: advisorRef,
+      model: modelRefs.advisor,
       trigger: "manual",
     });
     runtime.updateAdvisorUsageStatus(ctx);
@@ -179,7 +179,7 @@ export const startManualConsultation = async (
         content: `Manual Advisor consultation failed: ${message}`,
         customType: "advisor-manual-result",
         details: {
-          advisor: advisorRef,
+          advisor: modelRefs.advisor,
           text: `**Advisor consultation failed:** ${message}`,
         },
         display: true,

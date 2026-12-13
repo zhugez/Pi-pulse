@@ -4,8 +4,8 @@ import { isMarkedSubagent } from "../child-session.ts";
 import {
   advisorToolsEnabledRef,
   alwaysOnRef,
-  executorRef,
   getPersistedModelRefs,
+  modelRefs,
   setExecutorRef,
 } from "../config/state.ts";
 import { loadConfig, saveConfig } from "../config/storage.ts";
@@ -84,7 +84,7 @@ export const registerCommandLifecycle = (
 
     runtime.pendingExecutorModelRef = undefined;
 
-    if (selected === executorRef) {
+    if (selected === modelRefs.executor) {
       return;
     }
 

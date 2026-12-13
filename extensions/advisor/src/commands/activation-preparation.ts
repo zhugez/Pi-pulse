@@ -1,12 +1,8 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 import {
-  advisorEffortRef,
-  advisorFallbackModelRef,
-  advisorRef,
-  executorEffortRef,
-  executorRef,
   getPersistedModelRefs,
+  modelRefs,
   setAdvisorEffortRef,
   setAdvisorFallbackModelRef,
   setAdvisorRef,
@@ -59,14 +55,14 @@ export const prepareActivationModels = async (
   const explicitError =
     getExplicitModelError(
       ctx,
-      executorRef,
+      modelRefs.executor,
       "Executor",
       executorOverride,
       availableRefSet
     ) ??
     getExplicitModelError(
       ctx,
-      advisorRef,
+      modelRefs.advisor,
       "Advisor",
       advisorOverride,
       availableRefSet
@@ -80,8 +76,8 @@ export const prepareActivationModels = async (
 
   const plan = planActivationModels(
     ctx,
-    executorRef,
-    advisorRef,
+    modelRefs.executor,
+    modelRefs.advisor,
     runtime.pendingExecutorModelRef,
     persisted,
     executorOverride,
@@ -89,7 +85,7 @@ export const prepareActivationModels = async (
     availableRefSet
   );
 
-  setExecutorRef(plan.pendingExecutor ?? executorRef);
+  setExecutorRef(plan.pendingExecutor ?? modelRefs.executor);
 
   if (!(plan.selectExecutor || plan.selectAdvisor)) {
     return { pendingExecutor: plan.pendingExecutor, pickedModels: false };
@@ -108,14 +104,14 @@ export const prepareActivationModels = async (
   }
 
   const selection = await selectAdvisorModels(ctx, {
-    advisor: advisorOverride || persisted.advisor ? advisorRef : "",
-    advisorEffort: advisorEffortRef,
-    advisorFallbackModel: advisorFallbackModelRef,
+    advisor: advisorOverride || persisted.advisor ? modelRefs.advisor : "",
+    advisorEffort: modelRefs.advisorEffort,
+    advisorFallbackModel: modelRefs.advisorFallbackModel,
     executor:
       executorOverride || plan.pendingExecutor || persisted.executor
-        ? executorRef
+        ? modelRefs.executor
         : "",
-    executorEffort: executorEffortRef,
+    executorEffort: modelRefs.executorEffort,
     selectAdvisor: plan.selectAdvisor,
     selectExecutor: plan.selectExecutor,
   });

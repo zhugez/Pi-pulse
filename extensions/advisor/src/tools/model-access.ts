@@ -3,7 +3,7 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
   advisorDisableSameModelRef,
   advisorModelWhitelistRef,
-  advisorRef,
+  modelRefs,
   splitRef,
 } from "../config/state.ts";
 
@@ -49,9 +49,9 @@ export const advisorModelAccess = (
 export const sameModelAdvisorDisabled = (
   ctx: Pick<ExtensionContext, "model">,
   model: { id: string; provider: string } | undefined = ctx.model,
-  advisorModelRef: string | undefined = advisorRef
+  advisorModelRef: string | undefined = modelRefs.advisor
 ): boolean => {
-  const selectedAdvisorRef = advisorModelRef ?? advisorRef;
+  const selectedAdvisorRef = advisorModelRef ?? modelRefs.advisor;
 
   if (!(advisorDisableSameModelRef && selectedAdvisorRef && model)) {
     return false;

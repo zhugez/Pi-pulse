@@ -1,7 +1,4 @@
-import {
-	advisorEffortRef,
-	advisorFallbackModelRef,
-} from "../../config/state.ts";
+import { modelRefs } from "../../config/state.ts";
 import { collectTextStream, resolveConfiguredModel } from "../../model-stream.ts";
 import type { ConsultationContext } from "../consult-context.ts";
 import {
@@ -65,7 +62,7 @@ export const runAdvisorAttempt = async (
   const streamed = await collectTextStream(resolved, {
     messages: structuredClone(prepared.messages),
     onChunk: options.onChunk,
-    reasoning: advisorEffortRef,
+    reasoning: modelRefs.advisorEffort,
     signal: options.signal,
     systemPrompt: prepared.systemPrompt,
   });
@@ -103,11 +100,11 @@ export const runFallbackAdvisorAttempt = async (
   const { ctx } = options;
   let request = prepared;
 
-  if (!advisorFallbackModelRef) {
+  if (!modelRefs.advisorFallbackModel) {
     throw primaryError;
   }
 
-  const fallbackModel = advisorFallbackModelRef;
+  const fallbackModel = modelRefs.advisorFallbackModel;
 
   if (fallbackModel === primaryModel) {
     throw combinedFallbackError(

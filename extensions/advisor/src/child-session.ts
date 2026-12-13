@@ -1,20 +1,20 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { executorEffortRef, executorRef } from "./config/state.ts";
+import { modelRefs } from "./config/state.ts";
 
 export const isMarkedSubagent = () => process.env.PI_SUBAGENT_CHILD === "1";
 
-export const followsSessionExecutor = () => isMarkedSubagent() || !executorRef;
+export const followsSessionExecutor = () => isMarkedSubagent() || !modelRefs.executor;
 
 export const effectiveExecutorRef = (ctx: ExtensionContext) => {
   if (followsSessionExecutor() && ctx.model) {
     return `${ctx.model.provider}/${ctx.model.id}`;
   }
 
-  return executorRef;
+  return modelRefs.executor;
 };
 
 export const effectiveExecutorEffort = (ctx: ExtensionContext) =>
-  isMarkedSubagent() || !(executorRef || executorEffortRef)
+  isMarkedSubagent() || !(modelRefs.executor || modelRefs.executorEffort)
     ? ctx.thinkingLevel
-    : executorEffortRef;
+    : modelRefs.executorEffort;

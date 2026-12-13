@@ -8,12 +8,9 @@ import {
 } from "../child-session.ts";
 import { parseArgs } from "../config/args.ts";
 import {
-  advisorEffortRef,
-  advisorRef,
   advisorToolsEnabledRef,
   contextMaxCharsRef,
-  executorEffortRef,
-  executorRef,
+  modelRefs,
   setAdvisorEffortRef,
   setAdvisorRef,
   setAdvisorToolsEnabledRef,
@@ -46,20 +43,20 @@ const resolveActivationModels = async (
     return { cancelled: true };
   }
 
-  const executor = executorRef
-    ? findConfiguredModel(ctx, executorRef)
+  const executor = modelRefs.executor
+    ? findConfiguredModel(ctx, modelRefs.executor)
     : undefined;
 
-  if (executorRef && !executor) {
-    return { error: `Executor model not found: ${executorRef}` };
+  if (modelRefs.executor && !executor) {
+    return { error: `Executor model not found: ${modelRefs.executor}` };
   }
 
-  const advisor = findConfiguredModel(ctx, advisorRef);
+  const advisor = findConfiguredModel(ctx, modelRefs.advisor);
 
   if (!advisor) {
     return {
-      error: advisorRef
-        ? `Advisor model not found: ${advisorRef}`
+      error: modelRefs.advisor
+        ? `Advisor model not found: ${modelRefs.advisor}`
         : "Advisor model not configured",
     };
   }
@@ -71,7 +68,7 @@ const resolveActivationModels = async (
   }
 
   if (!(advisorAuth.ok && advisorAuth.apiKey)) {
-    return { error: `No API key for Advisor ${advisorRef}` };
+    return { error: `No API key for Advisor ${modelRefs.advisor}` };
   }
 
   if (
@@ -79,7 +76,7 @@ const resolveActivationModels = async (
     !isMarkedSubagent() &&
     !(await runtime.setExecutorModel(executor))
   ) {
-    return { error: `No API key for Executor ${executorRef}` };
+    return { error: `No API key for Executor ${modelRefs.executor}` };
   }
 
   return {};
@@ -95,11 +92,11 @@ const restoreActivationRefsIfCurrent = (
 };
 
 const liveRefSnapshot = () => ({
-  advisor: advisorRef,
-  advisorEffort: advisorEffortRef,
+  advisor: modelRefs.advisor,
+  advisorEffort: modelRefs.advisorEffort,
   contextMaxChars: contextMaxCharsRef,
-  executor: executorRef,
-  executorEffort: executorEffortRef,
+  executor: modelRefs.executor,
+  executorEffort: modelRefs.executorEffort,
 });
 
 const persistSuccessfulActivation = (
@@ -149,11 +146,11 @@ export const activateAdvisor = async (
     runtime.toolAvailabilityRevision === toolAvailabilityRevision;
 
   const previous = {
-    advisor: advisorRef,
-    advisorEffort: advisorEffortRef,
+    advisor: modelRefs.advisor,
+    advisorEffort: modelRefs.advisorEffort,
     contextMaxChars: contextMaxCharsRef,
-    executor: executorRef,
-    executorEffort: executorEffortRef,
+    executor: modelRefs.executor,
+    executorEffort: modelRefs.executorEffort,
   };
 
   const liveSnapshot = liveRefSnapshot;
@@ -161,11 +158,11 @@ export const activateAdvisor = async (
   // Restores only refs this activation still owns. A concurrent settings
   // save that replaced a ref keeps its newer value.
   const restoreRefs = (attempted: ReturnType<typeof liveSnapshot>) => {
-    if (advisorRef === attempted.advisor) {
+    if (modelRefs.advisor === attempted.advisor) {
       setAdvisorRef(previous.advisor);
     }
 
-    if (advisorEffortRef === attempted.advisorEffort) {
+    if (modelRefs.advisorEffort === attempted.advisorEffort) {
       setAdvisorEffortRef(previous.advisorEffort);
     }
 
@@ -173,11 +170,11 @@ export const activateAdvisor = async (
       setContextMaxCharsRef(previous.contextMaxChars);
     }
 
-    if (executorRef === attempted.executor) {
+    if (modelRefs.executor === attempted.executor) {
       setExecutorRef(previous.executor);
     }
 
-    if (executorEffortRef === attempted.executorEffort) {
+    if (modelRefs.executorEffort === attempted.executorEffort) {
       setExecutorEffortRef(previous.executorEffort);
     }
   };
@@ -256,16 +253,16 @@ export const activateAdvisor = async (
   // later attempt.
   runtime.pendingExecutorModelRef = undefined;
 
-  if (executorEffortRef && !isMarkedSubagent()) {
-    // SAFETY: executorEffortRef is operator-configured and trusted to name a ThinkingLevel.
-    runtime.pi.setThinkingLevel(executorEffortRef as ThinkingLevel);
+  if (modelRefs.executorEffort && !isMarkedSubagent()) {
+    // SAFETY: modelRefs.executorEffort is operator-configured and trusted to name a ThinkingLevel.
+    runtime.pi.setThinkingLevel(modelRefs.executorEffort as ThinkingLevel);
   }
 
   setAdvisorToolsActive(runtime.pi, true);
 
   const activeModel = followsSessionExecutor()
     ? ctx.model
-    : findConfiguredModel(ctx, executorRef);
+    : findConfiguredModel(ctx, modelRefs.executor);
 
   runtime.updateSameModelNotice(ctx, activeModel);
 
@@ -274,7 +271,7 @@ export const activateAdvisor = async (
     const activeExecutorEffort = effectiveExecutorEffort(ctx);
     notify(
       ctx,
-      `${ADVISOR_ACTIVATION_EXPLANATION}\n\nAdvisor flow ${sameModelAdvisorDisabled(ctx, activeModel) ? "configured" : "ready"} — Executor: ${activeExecutorRef} (thinking: ${activeExecutorEffort || "default"}) · Advisor: ${advisorRef} (thinking: ${advisorEffortRef || "default"})`,
+      `${ADVISOR_ACTIVATION_EXPLANATION}\n\nAdvisor flow ${sameModelAdvisorDisabled(ctx, activeModel) ? "configured" : "ready"} — Executor: ${activeExecutorRef} (thinking: ${activeExecutorEffort || "default"}) · Advisor: ${modelRefs.advisor} (thinking: ${modelRefs.advisorEffort || "default"})`,
       "info"
     );
   }

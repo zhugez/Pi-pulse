@@ -2,9 +2,9 @@ import type { Usage } from "@earendil-works/pi-ai";
 import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
 
 import {
-  advisorRef,
   getAdvisorMaxCallsPerSession,
   isSimpleMode,
+  modelRefs,
 } from "../config/state.ts";
 import { loadConfig } from "../config/storage.ts";
 import type { AdvisorFollowUpPayload } from "../follow-up.ts";
@@ -196,7 +196,7 @@ export const registerAskAdvisorTool = ({
               coalescedUpdate.update({
                 content: [{ text: tx, type: "text" }],
                 details: {
-                  advisor: followUp?.payload.model ?? advisorRef,
+                  advisor: followUp?.payload.model ?? modelRefs.advisor,
                   followUp: Boolean(followUp),
                   question: resolveAdvisorRequest(params.question),
                   scout: scoutDetails,
@@ -215,7 +215,7 @@ export const registerAskAdvisorTool = ({
               coalescedUpdate.update({
                 content: [{ text: scoutDetails.text ?? "", type: "text" }],
                 details: {
-                  advisor: followUp?.payload.model ?? advisorRef,
+                  advisor: followUp?.payload.model ?? modelRefs.advisor,
                   followUp: Boolean(followUp),
                   question: resolveAdvisorRequest(params.question),
                   scout: scoutDetails,
@@ -246,7 +246,7 @@ export const registerAskAdvisorTool = ({
           recordAskAdvisorFailure(
             ctx,
             session,
-            followUp?.payload.model ?? advisorRef,
+            followUp?.payload.model ?? modelRefs.advisor,
             error
           );
           throw error;

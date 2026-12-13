@@ -102,15 +102,6 @@ export class SearchableModelList implements Component, Focusable {
       ""
     );
 
-    const query = this.searchInput.getValue().trim();
-    this.filteredOptions = query
-      ? fuzzyFilter(this.allOptions, query, (item) => item)
-      : this.allOptions;
-    this.selectedIndex = Math.min(
-      this.selectedIndex,
-      Math.max(0, this.filteredOptions.length - 1)
-    );
-
     const maxVisible = 10;
     const total = this.filteredOptions.length;
 
@@ -205,6 +196,10 @@ export class SearchableModelList implements Component, Focusable {
     }
 
     this.searchInput.handleInput(keyData);
+    const query = this.searchInput.getValue().trim();
+    this.filteredOptions = query
+      ? fuzzyFilter(this.allOptions, query, (item) => item)
+      : this.allOptions;
     this.selectedIndex = 0;
     this.tui.requestRender();
   }

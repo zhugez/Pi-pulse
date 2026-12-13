@@ -1,6 +1,6 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import { advisorRef, getAdvisorSettings } from "../../config/state.ts";
+import { getAdvisorSettings, modelRefs } from "../../config/state.ts";
 import type { AdvisorFollowUpPayload } from "../../follow-up.ts";
 import {
   advisorModelAccessReason,
@@ -59,7 +59,7 @@ export const resolveFollowUp = (
 };
 
 export const sameModelNoticeFor = (modelRef: string | undefined) =>
-  (modelRef ?? advisorRef) === advisorRef
+  (modelRef ?? modelRefs.advisor) === modelRefs.advisor
     ? sameModelAdvisorNotice
     : fallbackSameModelAdvisorNotice;
 

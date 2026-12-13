@@ -2,9 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-import {
-	advisorRef,
-} from "../config/state.ts";
+import { modelRefs } from "../config/state.ts";
 import { loadConfig } from "../config/storage.ts";
 import type { GitContextLevel } from "../git.ts";
 import { resolveConfiguredModel } from "../model-stream.ts";
@@ -36,11 +34,11 @@ const collectAdvisorResponse = async (
 ): Promise<CollectedAdvisorResponse> => {
   const { ctx, signal } = options;
   loadConfig(ctx);
-  const primaryModel = options.followUp?.payload.model ?? advisorRef;
+  const primaryModel = options.followUp?.payload.model ?? modelRefs.advisor;
 
   if (sameModelAdvisorDisabled(ctx, ctx.model, primaryModel)) {
     throw new Error(
-      primaryModel === advisorRef
+      primaryModel === modelRefs.advisor
         ? sameModelAdvisorNotice
         : fallbackSameModelAdvisorNotice
     );

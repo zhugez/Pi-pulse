@@ -9,10 +9,10 @@ import {
   advisorAutoLoopGateRef,
   advisorFailureModeRef,
   advisorLoopThresholdRef,
-  advisorRef,
   advisorScoutEnabledRef,
   getAdvisorMaxCallsPerSession,
   isSimpleMode,
+  modelRefs,
 } from "../config/state.ts";
 import type { GateFailureMode } from "../config/types.ts";
 import { herdrAdvisorActivity, herdrAdvisorBlock } from "../herdr.ts";
@@ -122,7 +122,7 @@ const applyGateDecision = (
       executionEffect: gateFailureEffectForMode(failureMode),
       failure: result.category,
       kind: "gate",
-      model: advisorRef,
+      model: modelRefs.advisor,
       trigger: "repeated-tool-call",
       usage: result.usage,
     });

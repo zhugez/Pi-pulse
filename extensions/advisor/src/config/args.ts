@@ -1,7 +1,6 @@
 import {
-  advisorRef,
   contextMaxCharsRef,
-  executorRef,
+  modelRefs,
   setAdvisorRef,
   setContextMaxCharsRef,
   setExecutorRef,
@@ -12,8 +11,8 @@ import { isValidContextMaxChars } from "./validation.ts";
 const ARGUMENT_WHITESPACE = /\s+/u;
 
 export const parseArgs = (args: string): string | undefined => {
-  let nextExecutor = executorRef;
-  let nextAdvisor = advisorRef;
+  let nextExecutor = modelRefs.executor;
+  let nextAdvisor = modelRefs.advisor;
   let nextContextMaxChars = contextMaxCharsRef;
 
   for (const token of args.trim().split(ARGUMENT_WHITESPACE).filter(Boolean)) {

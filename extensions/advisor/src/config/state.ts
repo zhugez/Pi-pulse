@@ -103,6 +103,16 @@ export const setAdvisorAgentsMdContextRef = (enabled: boolean) => {
   advisorAgentsMdContextRef = enabled;
 };
 
+// Jiti caches named imports on first read. Keep the object stable and read
+// the current values through getters, including after a second model switch.
+export const modelRefs = {
+  get advisor() { return advisorRef; },
+  get advisorEffort() { return advisorEffortRef; },
+  get advisorFallbackModel() { return advisorFallbackModelRef; },
+  get executor() { return executorRef; },
+  get executorEffort() { return executorEffortRef; },
+};
+
 /** Returns model refs explicitly persisted in the global Advisor config. */
 export const getPersistedModelRefs = () => ({
   advisor: persistedAdvisorRef,
