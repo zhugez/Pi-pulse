@@ -1,4 +1,4 @@
-import { safeIdPart } from "../goal-record.ts";
+import { asRecord, normalizePositiveSafeInteger, safeIdPart } from "../goal-record.ts";
 
 export type GoalLedgerEvent =
   | { type: "goal_created"; goalId: string; objective: string; sisyphus: boolean; autoContinue: boolean; at: string }
@@ -38,10 +38,6 @@ export interface GoalLedgerReadResult {
   revision?: object;
 }
 
-function safeGoalId(value: string): string {
-  return safeIdPart(value);
-}
-
 /** Parse a JSONL ledger body into sanitized events + a malformed-line count. */
 export function parseLedgerLines(content: string): GoalLedgerReadResult {
   const events: GoalLedgerEvent[] = [];
@@ -56,7 +52,7 @@ export function parseLedgerLines(content: string): GoalLedgerReadResult {
       if (isValidLedgerEvent(parsed)) {
         if ("goalId" in parsed) {
           let id = goalIds.get(parsed.goalId);
-          if (id === undefined) { id = safeGoalId(parsed.goalId); if (goalIds.size < 1024) goalIds.set(parsed.goalId, id); }
+          if (id === undefined) { id = safeIdPart(parsed.goalId); if (goalIds.size < 1024) goalIds.set(parsed.goalId, id); }
           parsed.goalId = id;
         }
         events.push(parsed);
@@ -70,72 +66,73 @@ export function parseLedgerLines(content: string): GoalLedgerReadResult {
   return { events, malformed };
 }
 
+const optionalString = (value: unknown) => value === undefined || typeof value === "string";
+const validBudget = (value: unknown) => value === null || normalizePositiveSafeInteger(value) !== undefined;
+const validAuditModel = (obj: Record<string, unknown>) =>
+  optionalString(obj.provider) && optionalString(obj.model) && optionalString(obj.thinkingLevel);
+
 export function isValidLedgerEvent(value: unknown): value is GoalLedgerEvent {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const obj = value as Record<string, unknown>;
-  if (typeof obj.type !== "string") return false;
-  if (typeof obj.at !== "string") return false;
-  const type = obj.type as GoalLedgerEvent["type"];
-  if ((type === "audit_started" || type === "audit_result" || type === "audit_skipped") && obj.auditId !== undefined && (typeof obj.auditId !== "string" || !obj.auditId)) return false;
+  const obj = asRecord(value);
+  if (!obj || typeof obj.at !== "string" || typeof obj.type !== "string") return false;
+  const { type } = obj;
+  if (type === "goal_unfocused") return typeof obj.reason === "string";
+  if (typeof obj.goalId !== "string") return false;
+  if ((type === "audit_started" || type === "audit_result" || type === "audit_skipped") &&
+      obj.auditId !== undefined && (typeof obj.auditId !== "string" || !obj.auditId)) return false;
   switch (type) {
     case "goal_created":
-      return typeof obj.goalId === "string" && typeof obj.objective === "string" && typeof obj.sisyphus === "boolean" && typeof obj.autoContinue === "boolean";
+      return typeof obj.objective === "string" && typeof obj.sisyphus === "boolean" && typeof obj.autoContinue === "boolean";
     case "goal_focused":
-      return typeof obj.goalId === "string" && typeof obj.reason === "string";
-    case "goal_unfocused":
+    case "goal_resumed":
+    case "goal_stalled":
       return typeof obj.reason === "string";
     case "goal_paused":
-      return typeof obj.goalId === "string" && typeof obj.reason === "string" && (obj.suggestedAction === undefined || typeof obj.suggestedAction === "string") && (obj.status === undefined || obj.status === "paused") && (obj.source === undefined || obj.source === "user" || obj.source === "agent");
-    case "goal_resumed":
-      return typeof obj.goalId === "string" && typeof obj.reason === "string";
+      return typeof obj.reason === "string" && optionalString(obj.suggestedAction) && (obj.status === undefined || obj.status === "paused") && (obj.source === undefined || obj.source === "user" || obj.source === "agent");
     case "goal_tweaked":
-      return typeof obj.goalId === "string" && typeof obj.changeSummary === "string";
+      return typeof obj.changeSummary === "string";
     case "auditor_toggled":
-      return typeof obj.goalId === "string" && typeof obj.enabled === "boolean";
+      return typeof obj.enabled === "boolean";
     case "completion_requested":
-      return typeof obj.goalId === "string" && (obj.summary === undefined || typeof obj.summary === "string");
+      return optionalString(obj.summary);
     case "audit_started":
-      return typeof obj.goalId === "string" && (obj.provider === undefined || typeof obj.provider === "string") && (obj.model === undefined || typeof obj.model === "string") && (obj.thinkingLevel === undefined || typeof obj.thinkingLevel === "string");
+      return validAuditModel(obj);
     case "audit_result":
-      return typeof obj.goalId === "string" && (obj.verdict === "approved" || obj.verdict === "disapproved" || obj.verdict === "error") && typeof obj.report === "string";
+      return (obj.verdict === "approved" || obj.verdict === "disapproved" || obj.verdict === "error") && typeof obj.report === "string";
     case "audit_skipped":
-      return typeof obj.goalId === "string" && (obj.reason === "disabled" || obj.reason === "user_aborted") && (obj.provider === undefined || typeof obj.provider === "string") && (obj.model === undefined || typeof obj.model === "string") && (obj.thinkingLevel === undefined || typeof obj.thinkingLevel === "string");
+      return (obj.reason === "disabled" || obj.reason === "user_aborted") && validAuditModel(obj);
     case "goal_completed":
-      return typeof obj.goalId === "string" && (obj.archivePath === undefined || typeof obj.archivePath === "string");
+      return optionalString(obj.archivePath);
     case "goal_archived":
-      return typeof obj.goalId === "string" && typeof obj.archivePath === "string";
+      return typeof obj.archivePath === "string";
     case "goal_archive_failed":
-      return typeof obj.goalId === "string" && typeof obj.message === "string";
+      return typeof obj.message === "string";
     case "goal_aborted":
-      return typeof obj.goalId === "string" && typeof obj.reason === "string" && (obj.archivePath === undefined || typeof obj.archivePath === "string");
+      return typeof obj.reason === "string" && optionalString(obj.archivePath);
     case "task_list_set":
-      return typeof obj.goalId === "string" && typeof obj.taskCount === "number" && typeof obj.blockCompletion === "boolean";
+      return typeof obj.taskCount === "number" && typeof obj.blockCompletion === "boolean";
     case "task_complete":
-      return typeof obj.goalId === "string" && typeof obj.taskId === "string" && (obj.evidence === undefined || typeof obj.evidence === "string");
+      return typeof obj.taskId === "string" && optionalString(obj.evidence);
     case "task_skipped":
-      return typeof obj.goalId === "string" && typeof obj.taskId === "string" && typeof obj.reason === "string";
+      return typeof obj.taskId === "string" && typeof obj.reason === "string";
     case "task_reopened":
-      return typeof obj.goalId === "string" && typeof obj.taskId === "string";
     case "task_started":
-      return typeof obj.goalId === "string" && typeof obj.taskId === "string";
+      return typeof obj.taskId === "string";
     case "goal_budget_changed":
-      return typeof obj.goalId === "string" && (obj.oldBudget === null || (Number.isSafeInteger(obj.oldBudget) && Number(obj.oldBudget) > 0)) && (obj.newBudget === null || (Number.isSafeInteger(obj.newBudget) && Number(obj.newBudget) > 0)) && typeof obj.tokensUsed === "number";
+      return validBudget(obj.oldBudget) && validBudget(obj.newBudget) && typeof obj.tokensUsed === "number";
     case "goal_budget_limited":
-      return typeof obj.goalId === "string" && typeof obj.budget === "number" && typeof obj.tokensUsed === "number";
+      return typeof obj.budget === "number" && typeof obj.tokensUsed === "number";
     case "goal_budget_warning":
-      return typeof obj.goalId === "string" && typeof obj.budget === "number" && typeof obj.tokensUsed === "number" && typeof obj.pct === "number";
-    case "goal_stalled":
-      return typeof obj.goalId === "string" && typeof obj.reason === "string";
+      return typeof obj.budget === "number" && typeof obj.tokensUsed === "number" && typeof obj.pct === "number";
     case "goal_blocked":
-      return typeof obj.goalId === "string" && typeof obj.reason === "string" && (obj.source === "agent" || obj.source === "system");
+      return typeof obj.reason === "string" && (obj.source === "agent" || obj.source === "system");
     case "oracle_started":
-      return typeof obj.goalId === "string" && typeof obj.fingerprint === "string" && typeof obj.provider === "string" && typeof obj.model === "string" && typeof obj.reason === "string" && (obj.thinkingLevel === undefined || typeof obj.thinkingLevel === "string");
+      return typeof obj.fingerprint === "string" && typeof obj.provider === "string" && typeof obj.model === "string" && typeof obj.reason === "string" && optionalString(obj.thinkingLevel);
     case "oracle_result":
-      return typeof obj.goalId === "string" && typeof obj.fingerprint === "string" && typeof obj.adviceId === "string" && (obj.disposition === "actionable" || obj.disposition === "needs_human" || obj.disposition === "insufficient_context") && typeof obj.summary === "string";
+      return typeof obj.fingerprint === "string" && typeof obj.adviceId === "string" && (obj.disposition === "actionable" || obj.disposition === "needs_human" || obj.disposition === "insufficient_context") && typeof obj.summary === "string";
     case "oracle_failed":
-      return typeof obj.goalId === "string" && typeof obj.fingerprint === "string" && typeof obj.attempt === "number" && (obj.errorCode === "config" || obj.errorCode === "provider" || obj.errorCode === "aborted" || obj.errorCode === "invalid_output") && typeof obj.message === "string";
+      return typeof obj.fingerprint === "string" && typeof obj.attempt === "number" && (obj.errorCode === "config" || obj.errorCode === "provider" || obj.errorCode === "aborted" || obj.errorCode === "invalid_output") && typeof obj.message === "string";
     case "oracle_followup_attempted":
-      return typeof obj.goalId === "string" && typeof obj.fingerprint === "string" && typeof obj.adviceId === "string" && typeof obj.firstToolName === "string";
+      return typeof obj.fingerprint === "string" && typeof obj.adviceId === "string" && typeof obj.firstToolName === "string";
     default:
       return false;
   }
@@ -143,7 +140,7 @@ export function isValidLedgerEvent(value: unknown): value is GoalLedgerEvent {
 
 export function sanitizeEvent(event: GoalLedgerEvent, owned = false): GoalLedgerEvent {
   if (!("goalId" in event)) return event;
-  const goalId = safeGoalId(event.goalId);
+  const goalId = safeIdPart(event.goalId);
   // Parsed JSON is privately owned; avoid allocating a second object per line.
   // Caller-supplied append events still get a defensive copy.
   if (owned) { event.goalId = goalId; return event; }
