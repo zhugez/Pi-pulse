@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## [3.4.3] - 2026-12-14
+
+### Changed
+
+- Git ignores the CocoIndex Code index directory (`.cocoindex_code/`) in the Pulse checkout.
+
 ## [3.4.2] - 2026-12-14
 
 ### Changed
