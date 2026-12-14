@@ -228,6 +228,113 @@ function flatTaskSchema() {
 	}), { description: "Flat parent-linked task tree to confirm with the goal." });
 }
 
+function draftReply(core: GoalCore, text: string) {
+	return { content: [{ type: "text" as const, text }], details: goalDetails(core.state.goal) };
+}
+
+async function askDraft(core: GoalCore, ctx: ExtensionContext, questions: GoalQuestionnaireQuestion[], mode: "question" | "questionnaire") {
+	core.enterGoalModal();
+	try {
+		const result = await runGoalQuestionnaire(ctx, questions);
+		const answers = result.cancelled ? undefined : formatQuestionnaireAnswers(result);
+		const draft = activeDraft(core);
+		if (mode === "questionnaire" && draft && answers !== undefined) draft.questionnaireEcho = answers;
+		if (result.unavailable === true) {
+			const subject = mode === "question" ? "question" : "questions";
+			return draftReply(core, `${DIALOG_UNAVAILABLE_HINT} Ask the ${subject} in chat instead.`);
+		}
+		return draftReply(core, answers ?? `The user cancelled the ${mode}. Continue drafting conversationally.`);
+	} catch (error) {
+		return draftReply(core, `Goal drafting dialog failed: ${error instanceof Error ? error.message : String(error)}. Drafting remains active; ask in chat instead of retrying the dialog.`);
+	} finally {
+		core.exitGoalModal();
+	}
+}
+
+function applyConfirmedTweak(core: GoalCore, ctx: ExtensionContext, proposal: {
+	target: GoalRecord; token: ReturnType<GoalCore["focusedOperationToken"]>; proposalRevision: number; proposedBudget: number | undefined; budgetChanged: boolean;
+	extracted: { objective: string; verificationContract?: string }; skipAuditor: boolean; proposed: GoalTaskList | undefined; summary: string;
+}) {
+	const { target, token, proposalRevision, proposedBudget, extracted, skipAuditor, proposed, summary } = proposal;
+	const finalFlushError = core.goalService.flushForAudit(ctx);
+	core.reconcileFocusedGoalFromDisk(ctx);
+	if (finalFlushError || core.goalService.isTurnBuffered() || !core.isFocusedOperationCurrent(token) || core.state.goal?.revision !== proposalRevision || core.state.goal?.status === "complete") return draftReply(core, "Goal tweak was not applied: the goal changed during confirmation. Review and propose again.");
+	const now = nowIso();
+	// §7.5 merge: a goal tweak must never change the status of steps that
+	// persist across the tweak. The proposed list merges into the goal's
+	// existing tree by id (same semantics as set_goal_tasks): surviving ids
+	// keep status/evidence/completedAt/skippedAt/skipReason, new ids start
+	// pending, removed ids drop. currentTaskId survives only while its task
+	// is still pending in the merged tree.
+	// §tweak-resume: a confirmed tweak is a deliberate revision of a
+	// stalled goal — set when the goal actually transitions out of
+	// paused/blocked so the post-apply glue can resume accounting,
+	// continuation, and the ledger event.
+	let resumed = false;
+	const result = core.goalService.apply(ctx, {
+		reconcile: false, focusToken: token, refreshFromDisk: true,
+		mutate: (goal) => {
+			const mergedTaskList = proposed && goal.taskList
+				? { ...proposed, tasks: mergeTasksWithExisting(goal.taskList.tasks, proposed.tasks) }
+				: proposed;
+			const taskList = mergedTaskList ?? goal.taskList;
+			const currentTaskId = mergedTaskList && goal.currentTaskId && !currentTaskIdIsPending(mergedTaskList.tasks, goal.currentTaskId)
+				? undefined
+				: goal.currentTaskId;
+			// §tweak-resume: resume a paused/blocked goal (mirror the
+			// /goal-resume transition: status active + pause metadata
+			// cleared). A budget-limited goal needs an explicit budget
+			// change that clears the resource gate; preserve scheduler limits.
+			const exhausted = budgetReached({...goal, tokenBudget: proposedBudget});
+			const wantsResume = goal.status === "paused" || goal.status === "blocked" || (goal.status === "budget_limited" && proposal.budgetChanged && !exhausted);
+			const scheduler = goal.scheduler;
+			const owned = !scheduler || (scheduler.owner === (ctx.sessionManager.getSessionId() || "unknown-session") && !["interrupted", "claimed"].includes(scheduler.phase));
+			const limit = loadGoalSettings(ctx.cwd).maxAutonomousRuns;
+			const allowance = limit === undefined || (scheduler?.used ?? 0) < limit;
+			const stalled = wantsResume && !exhausted && owned && allowance;
+			if (stalled) resumed = true;
+			return {
+				...goal,
+				tokenBudget: proposedBudget,
+				...(exhausted && owned && scheduler ? {scheduler: {...scheduler, generation: randomUUID(), phase: "idle" as const, decision: undefined, dispatch: undefined, wait: undefined}} : {}),
+				objective: extracted.objective,
+				verificationContract: extracted.verificationContract ?? goal.verificationContract,
+				taskList, currentTaskId, skipAuditor,
+				status: exhausted && (goal.status === "active" || goal.status === "budget_limited" || wantsResume) ? "budget_limited" : stalled ? "active" : wantsResume ? "paused" : goal.status,
+				autoContinue: stalled ? true : goal.autoContinue,
+				stopReason: stalled ? undefined : goal.stopReason,
+				pauseReason: stalled ? undefined : goal.pauseReason,
+				pauseSuggestedAction: stalled ? undefined : goal.pauseSuggestedAction,
+				updatedAt: now,
+			};
+		},
+		ledger: (written) => [...(target.tokenBudget !== written.tokenBudget ? [{type: "goal_budget_changed" as const, goalId: written.id, oldBudget: target.tokenBudget ?? null, newBudget: written.tokenBudget ?? null, tokensUsed: written.usage.tokensUsed, at: written.updatedAt}] : []), ...(target.status !== "budget_limited" && written.status === "budget_limited" ? [{type: "goal_budget_limited" as const, goalId: written.id, budget: written.tokenBudget!, tokensUsed: written.usage.tokensUsed, at: written.updatedAt}] : []), { type: "goal_tweaked", goalId: written.id, changeSummary: "Goal revised through /goal-tweak drafting.", at: written.updatedAt }, ...(proposed ? [{ type: "task_list_set" as const, goalId: written.id, taskCount: countTasks(written.taskList?.tasks), blockCompletion: proposed.blockCompletion, at: written.updatedAt }] : [])],
+	});
+	if (!result.ok) return draftReply(core, "Goal tweak was not applied: " + result.message);
+	if (resumed) {
+		try {
+			core.goalService.appendEvents(ctx, [{ type: "goal_resumed", goalId: result.goal.id, reason: "tweak", at: nowIso() }]);
+		} catch {
+			// Ledger append failure should not crash the tweak.
+		}
+	}
+	core.clearContinuationState();
+	if (!budgetReached(result.goal)) core.runtime.consumePostBudgetReminder();
+	else { core.runtime.armPostBudgetReminder(); core.clearActiveAccounting(); core.scheduler.cancelTimer(); }
+	core.updateUI(ctx);
+	let schedulingNote = "";
+	if (resumed) {
+		// Resume glue mirrors replaceGoal: restart accounting and queue
+		// the auto-continuation so the revived goal keeps going.
+		core.beginAccounting();
+		const scheduling = core.scheduler.declare(ctx, {kind: "ready"});
+		if (!scheduling.terminate) schedulingNote = "\n" + scheduling.content.filter(item => item.type === "text").map(item => item.text).join("\n");
+		core.queueContinuation(ctx, true);
+	}
+	clearGoalDrafting(core, ctx);
+	return { content: [{ type: "text" as const, text: `${summary}\n\nGoal tweak confirmed and applied.\n${formatGoalBudget(result.goal.tokenBudget)}${schedulingNote}${result.goal.status === "budget_limited" ? "\nConsumed tokens already meet this budget; the goal remains budget-limited." : result.goal.status === "paused" ? commandInstructions("\nGoal remains paused. Use /goal-resume to continue when scheduling permits.", core.loadedCommands) : ""}` }], details: goalDetails(result.goal), terminate: true };
+}
+
 export function registerDraftingTools(core: GoalCore): void {
 	const { pi } = core;
 	pi.registerTool(defineTool({
@@ -242,20 +349,11 @@ export function registerDraftingTools(core: GoalCore): void {
 			allow_custom: Type.Optional(Type.Boolean({ description: "Allow a custom answer; defaults to true." })),
 		}, { additionalProperties: false }),
 		async execute(_id, params, _signal, _update, ctx) {
-			if (!activeDraft(core)) return { content: [{ type: "text", text: commandInstructions("No guided goal draft is active. Ask the user to run /goal or /sisyphus.", core.loadedCommands) }], details: goalDetails(core.state.goal) };
-			core.enterGoalModal();
-			try {
-				const result = await runGoalQuestionnaire(ctx, [{ id: "question", question: params.question, options: params.options ?? [], recommended: params.recommended, allowCustom: params.allow_custom }]);
-				if (result.unavailable === true) return { content: [{ type: "text", text: `${DIALOG_UNAVAILABLE_HINT} Ask the question in chat instead.` }], details: goalDetails(core.state.goal) };
-				return { content: [{ type: "text", text: result.cancelled ? "The user cancelled the question. Continue drafting conversationally." : formatQuestionnaireAnswers(result) }], details: goalDetails(core.state.goal) };
-			} catch (error) {
-				return { content: [{ type: "text", text: `Goal drafting dialog failed: ${error instanceof Error ? error.message : String(error)}. Drafting remains active; ask in chat instead of retrying the dialog.` }], details: goalDetails(core.state.goal) };
-			} finally {
-				core.exitGoalModal();
-			}
+			if (!activeDraft(core)) return draftReply(core, commandInstructions("No guided goal draft is active. Ask the user to run /goal or /sisyphus.", core.loadedCommands));
+			return askDraft(core, ctx, [{ id: "question", question: params.question, options: params.options ?? [], recommended: params.recommended, allowCustom: params.allow_custom }], "question");
 		},
 		renderCall() { return new Text("goal_question", 0, 0); },
-		renderResult(result, _opts, theme) { return renderGoalResult(result, _opts, theme); },
+		renderResult: renderGoalResult,
 	}));
 
 	pi.registerTool(defineTool({
@@ -274,25 +372,12 @@ export function registerDraftingTools(core: GoalCore): void {
 			})),
 		}, { additionalProperties: false }),
 		async execute(_id, params, _signal, _update, ctx) {
-			if (!activeDraft(core)) return { content: [{ type: "text", text: "No guided goal draft is active." }], details: goalDetails(core.state.goal) };
+			if (!activeDraft(core)) return draftReply(core, "No guided goal draft is active.");
 			const questions: GoalQuestionnaireQuestion[] = params.questions.map((q: GoalQuestionnaireQuestion & { allow_custom?: boolean }) => ({ ...q, allowCustom: q.allow_custom }));
-			core.enterGoalModal();
-			try {
-				const result = await runGoalQuestionnaire(ctx, questions);
-				if (!result.cancelled) {
-					const active = activeDraft(core);
-					if (active) active.questionnaireEcho = formatQuestionnaireAnswers(result); // E5
-				}
-				if (result.unavailable === true) return { content: [{ type: "text", text: `${DIALOG_UNAVAILABLE_HINT} Ask the questions in chat instead.` }], details: goalDetails(core.state.goal) };
-				return { content: [{ type: "text", text: result.cancelled ? "The user cancelled the questionnaire. Continue drafting conversationally." : formatQuestionnaireAnswers(result) }], details: goalDetails(core.state.goal) };
-			} catch (error) {
-				return { content: [{ type: "text", text: `Goal drafting dialog failed: ${error instanceof Error ? error.message : String(error)}. Drafting remains active; ask in chat instead of retrying the dialog.` }], details: goalDetails(core.state.goal) };
-			} finally {
-				core.exitGoalModal();
-			}
+			return askDraft(core, ctx, questions, "questionnaire");
 		},
 		renderCall() { return new Text("goal_questionnaire", 0, 0); },
-		renderResult(result, _opts, theme) { return renderGoalResult(result, _opts, theme); },
+		renderResult: renderGoalResult,
 	}));
 
 	pi.registerTool(defineTool({
@@ -317,30 +402,30 @@ export function registerDraftingTools(core: GoalCore): void {
 		executionMode: "sequential",
 		async execute(_id, params, _signal, _update, ctx) {
 			const draft = activeDraft(core);
-			if (!draft) return { content: [{ type: "text", text: commandInstructions("No guided goal draft is active. Do not create a goal without the user starting /goal or /sisyphus.", core.loadedCommands) }], details: goalDetails(core.state.goal) };
+			if (!draft) return draftReply(core, commandInstructions("No guided goal draft is active. Do not create a goal without the user starting /goal or /sisyphus.", core.loadedCommands));
 			if (params.token_budget !== undefined && params.token_budget !== null) {
 				const validation = validateTokenBudgetInput(params.token_budget);
-				if (!validation.ok) return {content: [{type: "text", text: validation.message}], details: goalDetails(core.state.goal)};
+				if (!validation.ok) return draftReply(core, validation.message);
 			}
 			const objective = params.objective.trim();
-			if (!objective) return { content: [{ type: "text", text: "The proposed objective must be at least 1 character." }], details: goalDetails(core.state.goal) };
+			if (!objective) return draftReply(core, "The proposed objective must be at least 1 character.");
 			const objectiveMaxChars = loadGoalSettings(ctx.cwd).objectiveMaxChars ?? 0;
-			if (objectiveMaxChars > 0 && objective.length > objectiveMaxChars) return { content: [{ type: "text", text: `The proposed objective must be at most ${objectiveMaxChars} characters (${objective.length} given).` }], details: goalDetails(core.state.goal) };
+			if (objectiveMaxChars > 0 && objective.length > objectiveMaxChars) return draftReply(core, `The proposed objective must be at most ${objectiveMaxChars} characters (${objective.length} given).`);
 			const expectedSisyphus = draft.mode === "sisyphus";
-			if (draft.mode !== "tweak" && ((params.sisyphus === true) !== expectedSisyphus)) return { content: [{ type: "text", text: "Proposal mode does not match the command that began this draft." }], details: goalDetails(core.state.goal) };
+			if (draft.mode !== "tweak" && ((params.sisyphus === true) !== expectedSisyphus)) return draftReply(core, "Proposal mode does not match the command that began this draft.");
 			const taskResult = proposedTaskList(core, ctx, params.tasks as FlatTaskInput[] | undefined, params.block_completion);
-			if (!taskResult.ok) return { content: [{ type: "text", text: taskResult.message }], details: goalDetails(core.state.goal) };
+			if (!taskResult.ok) return draftReply(core, taskResult.message);
 			const flushError = core.goalService.flushForAudit(ctx);
-			if (flushError || core.goalService.isTurnBuffered()) return {content: [{type: "text", text: "Proposal not saved: " + (flushError ?? "goal changes are still buffered")}], details: goalDetails(core.state.goal)};
+			if (flushError || core.goalService.isTurnBuffered()) return draftReply(core, "Proposal not saved: " + (flushError ?? "goal changes are still buffered"));
 			core.reconcileFocusedGoalFromDisk(ctx);
 			const target = draft.mode === "tweak" ? core.state.goal : undefined;
-			if (draft.mode === "tweak" && (!target || target.id !== draft.targetGoalId)) return { content: [{ type: "text", text: commandInstructions("The goal changed while drafting; review it and start /goal-tweak again.", core.loadedCommands) }], details: goalDetails(core.state.goal) };
+			if (draft.mode === "tweak" && (!target || target.id !== draft.targetGoalId)) return draftReply(core, commandInstructions("The goal changed while drafting; review it and start /goal-tweak again.", core.loadedCommands));
 			if (target?.status === "complete") return {content: [{type: "text", text: "Completed goals cannot be tweaked."}], details: goalDetails(target)};
 			const proposalToken = target ? core.focusedOperationToken(target.id) : undefined;
 			const proposalRevision = target?.revision ?? 0;
 			const proposedBudget = params.token_budget === undefined ? target?.tokenBudget : params.token_budget ?? undefined;
 			const budgetSummary = target ? `Current ${formatGoalBudget(target.tokenBudget)}\nProposed ${formatGoalBudget(proposedBudget)}` : formatGoalBudget(proposedBudget);
-			if (draft.mode === "sisyphus" && !sisyphusObjectiveSufficient(objective)) return { content: [{ type: "text", text: "A Sisyphus goal needs ordered steps with explicit per-step done criteria. Refine the objective with numbered steps (1) ..., 2) ...) or Step N: blocks before proposing again." }], details: goalDetails(core.state.goal) };
+			if (draft.mode === "sisyphus" && !sisyphusObjectiveSufficient(objective)) return draftReply(core, "A Sisyphus goal needs ordered steps with explicit per-step done criteria. Refine the objective with numbered steps (1) ..., 2) ...) or Step N: blocks before proposing again.");
 			let confirmation: { decision: ProposalDecision; auditorEnabled: boolean; unavailable: boolean };
 			if (shouldAutoConfirmProposal({ hasUI: ctx.hasUI, autoConfirmEnv: process.env.PI_GOAL_AUTO_CONFIRM })) {
 				confirmation = { decision: "confirm" as const, auditorEnabled: draft.auditorEnabled, unavailable: false };
@@ -349,7 +434,7 @@ export function registerDraftingTools(core: GoalCore): void {
 				try {
 					confirmation = await showProposalDialog(ctx, proposalText(draft, objective, params.auto_continue !== false, taskResult.value, target ?? undefined, params.token_budget), draft.mode === "sisyphus" ? "sisyphus" : "goal", draft.auditorEnabled);
 				} catch (error) {
-					return { content: [{ type: "text", text: `${proposalDialogFailureMessage(error)} Do not retry the dialog until the host issue is resolved.` }], details: goalDetails(core.state.goal) };
+					return draftReply(core, `${proposalDialogFailureMessage(error)} Do not retry the dialog until the host issue is resolved.`);
 				} finally {
 					core.exitGoalModal();
 				}
@@ -368,10 +453,10 @@ export function registerDraftingTools(core: GoalCore): void {
 			});
 			if (confirmation.decision === "cancel") {
 				clearGoalDrafting(core, ctx);
-				return { content: [{ type: "text", text: `${summary}\n\nDraft cancelled; no goal was created. Run ${commandHint("goal", core.loadedCommands)} or ${commandHint("sisyphus", core.loadedCommands)} to start a new draft.` }], details: goalDetails(core.state.goal) };
+				return draftReply(core, `${summary}\n\nDraft cancelled; no goal was created. Run ${commandHint("goal", core.loadedCommands)} or ${commandHint("sisyphus", core.loadedCommands)} to start a new draft.`);
 			}
 			if (confirmation.unavailable) {
-				return { content: [{ type: "text", text: `${summary}\n\n${DIALOG_UNAVAILABLE_HINT} The goal was NOT created and drafting remains active; do not retry the dialog until the host supports it or the user explicitly restarts with PI_GOAL_AUTO_CONFIRM=1.` }], details: goalDetails(core.state.goal) };
+				return draftReply(core, `${summary}\n\n${DIALOG_UNAVAILABLE_HINT} The goal was NOT created and drafting remains active; do not retry the dialog until the host supports it or the user explicitly restarts with PI_GOAL_AUTO_CONFIRM=1.`);
 			}
 			if (confirmation.decision !== "confirm") {
 				// Continue refining: preserve the user's auditor choice for the
@@ -381,7 +466,7 @@ export function registerDraftingTools(core: GoalCore): void {
 					activeDrafts.set(core, next);
 					draftSessionEntry(core, { version: 1, mode: next.mode, seed: next.originalTopic, targetGoalId: next.targetGoalId, startedAt: next.startedAt, auditorEnabled: next.auditorEnabled });
 				}
-				return { content: [{ type: "text", text: `${summary}\n\nGoal draft refinement requested. The goal was not changed; ask what the user wants revised before proposing again.` }], details: goalDetails(core.state.goal) };
+				return draftReply(core, `${summary}\n\nGoal draft refinement requested. The goal was not changed; ask what the user wants revised before proposing again.`);
 			}
 			const skipAuditor = confirmation.auditorEnabled === false;
 			// §14: capture the questionnaire answers BEFORE clearing draft state so
@@ -409,86 +494,11 @@ export function registerDraftingTools(core: GoalCore): void {
 					tokenBudget: created?.tokenBudget,
 				})}` }], details: goalDetails(core.state.goal), terminate: true };
 			}
-			if (!target) return { content: [{ type: "text", text: commandInstructions("The goal changed while drafting; review it and start /goal-tweak again.", core.loadedCommands) }], details: goalDetails(core.state.goal) };
-			const token = proposalToken!;
-			const finalFlushError = core.goalService.flushForAudit(ctx);
-			core.reconcileFocusedGoalFromDisk(ctx);
-			if (finalFlushError || core.goalService.isTurnBuffered() || !core.isFocusedOperationCurrent(token) || core.state.goal?.revision !== proposalRevision || core.state.goal?.status === "complete") return {content: [{type: "text", text: "Goal tweak was not applied: the goal changed during confirmation. Review and propose again."}], details: goalDetails(core.state.goal)};
-			const now = nowIso();
-			// §7.5 merge: a goal tweak must never change the status of steps that
-			// persist across the tweak. The proposed list merges into the goal's
-			// existing tree by id (same semantics as set_goal_tasks): surviving ids
-			// keep status/evidence/completedAt/skippedAt/skipReason, new ids start
-			// pending, removed ids drop. currentTaskId survives only while its task
-			// is still pending in the merged tree.
-			// §tweak-resume: a confirmed tweak is a deliberate revision of a
-			// stalled goal — set when the goal actually transitions out of
-			// paused/blocked so the post-apply glue can resume accounting,
-			// continuation, and the ledger event.
-			let resumed = false;
-			const result = core.goalService.apply(ctx, {
-				reconcile: false, focusToken: token, refreshFromDisk: true,
-				mutate: (goal) => {
-					const proposed = taskResult.value;
-					const mergedTaskList = proposed && goal.taskList
-						? { ...proposed, tasks: mergeTasksWithExisting(goal.taskList.tasks, proposed.tasks) }
-						: proposed;
-					const taskList = mergedTaskList ?? goal.taskList;
-					const currentTaskId = mergedTaskList && goal.currentTaskId && !currentTaskIdIsPending(mergedTaskList.tasks, goal.currentTaskId)
-						? undefined
-						: goal.currentTaskId;
-					// §tweak-resume: resume a paused/blocked goal (mirror the
-					// /goal-resume transition: status active + pause metadata
-					// cleared). A budget-limited goal needs an explicit budget
-					// change that clears the resource gate; preserve scheduler limits.
-					const exhausted = budgetReached({...goal, tokenBudget: proposedBudget});
-					const wantsResume = goal.status === "paused" || goal.status === "blocked" || (goal.status === "budget_limited" && params.token_budget !== undefined && !exhausted);
-					const scheduler = goal.scheduler;
-					const owned = !scheduler || (scheduler.owner === (ctx.sessionManager.getSessionId() || "unknown-session") && !["interrupted", "claimed"].includes(scheduler.phase));
-					const limit = loadGoalSettings(ctx.cwd).maxAutonomousRuns;
-					const allowance = limit === undefined || (scheduler?.used ?? 0) < limit;
-					const stalled = wantsResume && !exhausted && owned && allowance;
-					if (stalled) resumed = true;
-					return {
-						...goal,
-						tokenBudget: proposedBudget,
-						...(exhausted && owned && scheduler ? {scheduler: {...scheduler, generation: randomUUID(), phase: "idle" as const, decision: undefined, dispatch: undefined, wait: undefined}} : {}),
-						objective: extracted.objective,
-						verificationContract: extracted.verificationContract ?? goal.verificationContract,
-						taskList, currentTaskId, skipAuditor,
-						status: exhausted && (goal.status === "active" || goal.status === "budget_limited" || wantsResume) ? "budget_limited" : stalled ? "active" : wantsResume ? "paused" : goal.status,
-						autoContinue: stalled ? true : goal.autoContinue,
-						stopReason: stalled ? undefined : goal.stopReason,
-						pauseReason: stalled ? undefined : goal.pauseReason,
-						pauseSuggestedAction: stalled ? undefined : goal.pauseSuggestedAction,
-						updatedAt: now,
-					};
-				},
-				ledger: (written) => [...(target.tokenBudget !== written.tokenBudget ? [{type: "goal_budget_changed" as const, goalId: written.id, oldBudget: target.tokenBudget ?? null, newBudget: written.tokenBudget ?? null, tokensUsed: written.usage.tokensUsed, at: written.updatedAt}] : []), ...(target.status !== "budget_limited" && written.status === "budget_limited" ? [{type: "goal_budget_limited" as const, goalId: written.id, budget: written.tokenBudget!, tokensUsed: written.usage.tokensUsed, at: written.updatedAt}] : []), { type: "goal_tweaked", goalId: written.id, changeSummary: "Goal revised through /goal-tweak drafting.", at: written.updatedAt }, ...(taskResult.value ? [{ type: "task_list_set" as const, goalId: written.id, taskCount: countTasks(written.taskList?.tasks), blockCompletion: taskResult.value.blockCompletion, at: written.updatedAt }] : [])],
+			if (!target) return draftReply(core, commandInstructions("The goal changed while drafting; review it and start /goal-tweak again.", core.loadedCommands));
+			return applyConfirmedTweak(core, ctx, {
+				target, token: proposalToken!, proposalRevision, proposedBudget, extracted, skipAuditor, summary,
+				budgetChanged: params.token_budget !== undefined, proposed: taskResult.value,
 			});
-			if (!result.ok) return { content: [{ type: "text", text: "Goal tweak was not applied: " + result.message }], details: goalDetails(core.state.goal) };
-			if (resumed) {
-				try {
-					core.goalService.appendEvents(ctx, [{ type: "goal_resumed", goalId: result.goal.id, reason: "tweak", at: nowIso() }]);
-				} catch {
-					// Ledger append failure should not crash the tweak.
-				}
-			}
-			core.clearContinuationState();
-			if (!budgetReached(result.goal)) core.runtime.consumePostBudgetReminder();
-			else { core.runtime.armPostBudgetReminder(); core.clearActiveAccounting(); core.scheduler.cancelTimer(); }
-			core.updateUI(ctx);
-			let schedulingNote = "";
-			if (resumed) {
-				// Resume glue mirrors replaceGoal: restart accounting and queue
-				// the auto-continuation so the revived goal keeps going.
-				core.beginAccounting();
-				const scheduling = core.scheduler.declare(ctx, {kind: "ready"});
-				if (!scheduling.terminate) schedulingNote = "\n" + scheduling.content.filter(item => item.type === "text").map(item => item.text).join("\n");
-				core.queueContinuation(ctx, true);
-			}
-			clearGoalDrafting(core, ctx);
-			return { content: [{ type: "text", text: `${summary}\n\nGoal tweak confirmed and applied.\n${formatGoalBudget(result.goal.tokenBudget)}${schedulingNote}${result.goal.status === "budget_limited" ? "\nConsumed tokens already meet this budget; the goal remains budget-limited." : result.goal.status === "paused" ? commandInstructions("\nGoal remains paused. Use /goal-resume to continue when scheduling permits.", core.loadedCommands) : ""}` }], details: goalDetails(result.goal), terminate: true };
 		},
 		renderCall(args, theme) {
 			// §proposal-presentation: the tool-call display lands in the terminal
@@ -528,6 +538,6 @@ export function registerDraftingTools(core: GoalCore): void {
 			if (args?.block_completion === true) text += "\n\n" + theme.fg("muted", "Block completion on pending tasks: enabled");
 			return new Text(text, 0, 0);
 		},
-		renderResult(result, _opts, theme) { return renderGoalResult(result, _opts, theme); },
+		renderResult: renderGoalResult,
 	}));
 }
