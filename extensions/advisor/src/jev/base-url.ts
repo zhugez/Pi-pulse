@@ -77,6 +77,3 @@ export const normalizeJevBaseUrl = (input: string): JevBaseUrlResult => {
 
   return { baseUrl: `${parsed.origin}${stripContractPath(parsed.pathname)}` };
 };
-
-export const jevSystemOneEndpoint = (baseUrl: string): string =>
-  `${baseUrl}${JEV_SYSTEM_ONE_PATH}`;

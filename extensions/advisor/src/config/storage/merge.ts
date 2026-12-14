@@ -26,16 +26,6 @@ export const sameConfigValue = <Value>(left: Value, right: Value) =>
  * preserved like any unknown key, and never trigger the typo warning. */
 export const RESERVED_ADVISOR_JSON_KEYS = new Set(["typesafe_api_key"]);
 
-export const readExistingConfig = (path: string): RecordValue => {
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(path, "utf-8"));
-
-    return isRecord(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-};
-
 export const readConfigForSave = (path: string): RecordValue => {
   if (!existsSync(path)) {
     return {};

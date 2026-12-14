@@ -7,7 +7,6 @@ import type {
 
 import { advisorJevTimeoutMsRef } from "../config/state.ts";
 import { isRecordOf } from "../content-utils.ts";
-import type { JsonValue } from "../content-utils.ts";
 import {
   normalizeClassifierAnswers,
   normalizedUsage,
@@ -91,10 +90,9 @@ const classifyWithinDeadline = async (
   let abortListener: (() => void) | undefined;
 
   try {
-    // SAFETY: JevState contains only JSON-compatible, redacted strings and its fixed role field.
     const classification = ctx.modelRegistry.classify(
       model,
-      { questions, state: state as Record<string, JsonValue> },
+      { questions, state },
       apiOptions
     );
 

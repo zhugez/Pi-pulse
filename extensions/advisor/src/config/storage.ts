@@ -31,8 +31,6 @@ export const configPaths = (ctx: ExtensionContext) => [
   join(getAgentDir(), "advisor.json"),
 ];
 
-export { readExistingConfig } from "./storage/merge.ts";
-
 // Tracks the last load/save state so a later save merges fresh disk contents instead of overwriting an external edit.
 let loadedConfigState: ConfigState | undefined;
 let loadedConfigPath: string | undefined;

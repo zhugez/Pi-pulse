@@ -1,5 +1,4 @@
 import type { ClassifierQuestion } from "@earendil-works/pi-ai";
-import type { Questions } from "@typesafe-ai/sdk";
 
 import { isNumber, isRecordOf } from "../content-utils.ts";
 import type { JsonValue } from "../content-utils.ts";
@@ -13,33 +12,6 @@ export const STAKES_RUBRIC = [
 
 const EVIDENCE_RULE =
   "Judge from `executor_question` and `executor_draft` when present, otherwise from `recent_conversation`; when both are absent, `recent_conversation` is the evidence to judge from.";
-
-export const screeningQuestions: Questions = {
-  self_answerable: {
-    criteria: {
-      false: "The executor needs the Advisor's second opinion.",
-      true: "The executor can resolve this alone with available tools and context.",
-    },
-    instructions: `Can the executor confidently resolve this request alone, using available tools and context? ${EVIDENCE_RULE}`,
-    type: "noul",
-  },
-  stakes: {
-    criteria: [...STAKES_RUBRIC],
-    instructions: `How material are the stakes of the decision behind this consultation request? ${EVIDENCE_RULE}`,
-    type: "score",
-  },
-};
-
-export const nativeTurnGateQuestion: ClassifierQuestion = {
-  criteria: {
-    false:
-      "The executor is progressing soundly on work that matches the user's intent; interrupting would add nothing material.",
-    true: "The executor is approaching a material decision, repeating a failure, about to claim success without validation, or drifting from the user's intent; a second opinion now would change what happens next.",
-  },
-  instructions:
-    "Should a senior engineering advisor be consulted right now, before the executor continues? Judge from `recent_conversation`.",
-  type: "bool",
-};
 
 export const nativeScreeningQuestions = {
   self_answerable: {

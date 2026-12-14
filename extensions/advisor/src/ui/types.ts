@@ -11,12 +11,6 @@ import type { KeybindingsManager, TUI } from "@earendil-works/pi-tui";
 import type { GateFailureMode, JevTransport } from "../config/types.ts";
 import type { GitContextLevel } from "../git.ts";
 import type { JevClassifierKeySnapshot } from "../jev/classifier-key-store.ts";
-import type { JevKeyStoreResult } from "../jev/key-store.ts";
-import type {
-  JevCredentials,
-  JevEndpointTarget,
-  JevTransportKind,
-} from "../jev/transport.ts";
 
 export interface RenderRequester {
   requestRender: () => void;
@@ -149,6 +143,29 @@ export interface JevProviderSelection {
   classifier?: string;
   keyProvider?: string;
   transport: JevTransport;
+}
+
+// Preserve the setup callbacks accepted by embedded settings selectors.
+type JevTransportKind = Exclude<JevTransport, "auto">;
+
+interface JevCredentials {
+  apiKey: string;
+  baseUrl?: string;
+  source?:
+    | "bun-secrets" | "env" | "file" | "advisor-json"
+    | "openai-env" | "openai-provider-credential" | "openai-bun-secrets" | "openai-file"
+    | "jev-bun-secrets" | "jev-env" | "jev-file" | "provider-credential" | undefined;
+  transport: JevTransportKind;
+}
+
+interface JevEndpointTarget {
+  baseUrl: string;
+  keyProvider?: string;
+}
+
+interface JevKeyStoreResult {
+  message: string;
+  ok: boolean;
 }
 
 interface JevSetupResult {

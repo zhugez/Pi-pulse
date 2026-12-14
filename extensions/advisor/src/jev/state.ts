@@ -1,10 +1,10 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { JsonValue } from "@typesafe-ai/sdk";
 
 import {
   advisorJevDigestMaxCharsRef,
   advisorRedactSecretsRef,
 } from "../config/state.ts";
+import type { RecordValue } from "../content-utils.ts";
 import { recentConversation } from "../conversation.ts";
 import { redactAndCapText } from "../redaction.ts";
 
@@ -16,7 +16,7 @@ export interface JevStateInput {
   question?: string;
 }
 
-export type JevState = Record<string, JsonValue>;
+export type JevState = RecordValue;
 
 /** Builds the Jev screening state: named fields, redacted and capped through
  * the existing egress pipeline, with the conversation digest as fallback
