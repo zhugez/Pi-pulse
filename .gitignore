@@ -9,3 +9,5 @@ Thumbs.db
 target/mutation-workers/
 target/mutator-backup/
 target/coverage/
+# CocoIndex Code (ccc)
+/.cocoindex_code/
