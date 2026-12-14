@@ -11,7 +11,7 @@ import { getAdvisorSettings } from "../config/state.ts";
 import { isString } from "../content-utils.ts";
 import { formatAdvisorUsage } from "../usage.ts";
 import type { TurnGateResultDetails as TurnGateResultRecord } from "./jev-turn-gate.ts";
-import { adviceForDisplay, renderAdvisorCallBox } from "./render-common.ts";
+import { adviceForDisplay, formatByteSize, renderAdvisorCallBox } from "./render-common.ts";
 import { renderScoutDetails } from "./scout-status.ts";
 import type { GateDecision, ScoutToolDetails } from "./types.ts";
 
@@ -29,22 +29,6 @@ interface LoopResultDetails {
   text?: string;
   usage?: unknown;
 }
-
-const formatByteSize = (bytes: number) => {
-  if (bytes >= 1024 ** 3) {
-    return `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
-  }
-
-  if (bytes >= 1024 ** 2) {
-    return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
-  }
-
-  if (bytes >= 1024) {
-    return `${Math.round(bytes / 1024)} KiB`;
-  }
-
-  return `${bytes} B`;
-};
 
 const addAttachmentLine = (
   box: Box,

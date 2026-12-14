@@ -11,6 +11,7 @@ import { textFrom } from "../conversation.ts";
 import { formatAdvisorUsage } from "../usage.ts";
 import {
   adviceForDisplay,
+  formatByteSize,
   hasSoundVerdict,
   renderAdvisorResponseHeader,
   renderThinkingMarkdown,
@@ -47,22 +48,6 @@ const scheduleRender = (context: AdvisorToolContext) => {
   }, 80);
 
   context.state.timerId = timer;
-};
-
-const formatByteSize = (bytes: number): string => {
-  if (bytes >= 1024 ** 3) {
-    return `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
-  }
-
-  if (bytes >= 1024 ** 2) {
-    return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
-  }
-
-  if (bytes >= 1024) {
-    return `${Math.round(bytes / 1024)} KiB`;
-  }
-
-  return `${bytes} B`;
 };
 
 const attachmentLabels = (details: AdvisorToolDetails | undefined) =>

@@ -12,6 +12,22 @@ import type { Component } from "@earendil-works/pi-tui";
 import { advisorCollapseResponsesRef } from "../config/state.ts";
 import { piHideThinkingEnabled } from "../pi-settings.ts";
 
+export const formatByteSize = (bytes: number): string => {
+  if (bytes >= 1024 ** 3) {
+    return `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
+  }
+
+  if (bytes >= 1024 ** 2) {
+    return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
+  }
+
+  if (bytes >= 1024) {
+    return `${Math.round(bytes / 1024)} KiB`;
+  }
+
+  return `${bytes} B`;
+};
+
 export const SPINNER_FRAMES = [
   "⠋",
   "⠙",
