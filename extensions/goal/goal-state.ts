@@ -1,10 +1,9 @@
 import { GoalInterruption } from "./goal-interruption.ts";
-import type { GoalCommandId, GoalCommands } from "./goal-controls.ts";
 import * as path from "node:path";
-import { goalStorageContext, goalStorageRoot } from "./storage/goal-root.ts";
-import { type AgentToolResult, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { goalStorageContext } from "./storage/goal-root.ts";
+import { type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { FOCUS_ENTRY, STATE_ENTRY, GOAL_EVENT_ENTRY, goalDetails } from "./goal-format.ts";
-import { loadGoalSettings, loadGoalSettingsFileConfig } from "./goal-settings.ts";
+import { loadGoalSettings } from "./goal-settings.ts";
 import {
 	ALL_REGISTERED_GOAL_TOOLS,
 	DRAFTING_GOAL_TOOLS,
@@ -43,7 +42,7 @@ import {
 	resolveSessionFocus,
 } from "./goal-pool.ts";
 import { buildGoalRunningNotification } from "./widgets/goal-notifications.ts";
-import { GoalWidgetComponent, liveDisplayGoal, type AuditorWidgetProgress } from "./widgets/goal-widget.ts";
+import { type GoalWidgetComponent, liveDisplayGoal } from "./widgets/goal-widget.ts";
 import type { AuditVerdict } from "./widgets/auditor-dashboard-model.ts";
 import { runGoalCompletionAuditor } from "./goal-auditor.ts";
 import type { ActiveGoalAudit, GoalCore } from "./state/goal-core-types.ts";
@@ -52,6 +51,139 @@ import { createGoalStallMonitor } from "./state/goal-stall.ts";
 import { createGoalUi } from "./state/goal-ui.ts";
 export type { ActiveGoalAudit, GoalCore };
 
+function installTools(pi: ExtensionAPI, names: readonly string[]): void {
+	const before = pi.getActiveTools();
+	const next = new Set(before);
+	for (const name of ALL_REGISTERED_GOAL_TOOLS) next.delete(name);
+	for (const name of names) next.add(name);
+	const sorted = [...next].sort();
+	const prior = before.toSorted();
+	if (sorted.length !== prior.length || sorted.some((name, i) => name !== prior[i])) pi.setActiveTools([...next]);
+}
+
+function branchFocus(ctx: ExtensionContext, entries: ReturnType<ExtensionContext["sessionManager"]["getBranch"]>, focusStorageRoot: string | undefined) {
+	let focusEntry: GoalFocusEntry | null = null;
+	let legacyGoal: GoalRecord | null = null;
+	let legacyStateSeen = false;
+	for (let i = entries.length - 1; i >= 0; i--) {
+		const entry = entries[i];
+		if (entry.type !== "custom") continue;
+		if (!focusEntry && entry.customType === FOCUS_ENTRY) {
+			focusEntry = normalizeGoalFocusEntry(entry.data);
+		}
+		if (!legacyStateSeen && entry.customType === STATE_ENTRY) {
+			legacyGoal = normalizeGoalRecord(asRecord(entry.data)?.goal);
+			legacyStateSeen = true;
+		}
+		if (focusEntry && legacyStateSeen) break;
+	}
+	if (legacyGoal && legacyGoal.status !== "complete") {
+		legacyGoal = sanitizeGoalPaths(ctx, mergeGoalPromptFromDisk(ctx, legacyGoal));
+	}
+	const defaultRoot = path.resolve(ctx.cwd, ".pi/goals");
+	if (focusEntry && (focusEntry.storageRoot ?? defaultRoot) !== focusStorageRoot) {
+		focusEntry = { ...focusEntry, focusedGoalId: null };
+		legacyGoal = null;
+	}
+	if (focusStorageRoot !== defaultRoot) legacyGoal = null;
+	return { focusEntry, legacyGoal };
+}
+
+/**
+ * §auditor-toggle: flip the focused goal's independent-auditor setting.
+ * Persisted per-goal (revision-safe via core.goalService.apply), recorded as an
+ * auditor_toggled ledger event, reflected in the dashboard, and announced.
+ * Inert when no goal is focused or the goal is complete; the widget's
+ * modal-depth guard keeps it inert while a goal modal is open.
+ */
+function toggleGoalAuditor(core: GoalCore, ctx: ExtensionContext): void {
+	if (!core.state.goal) {
+		ctx.ui.notify("No focused goal to toggle the auditor for.", "info");
+		return;
+	}
+	if (core.state.goal.status === "complete") {
+		ctx.ui.notify("This goal is complete; the auditor no longer applies.", "info");
+		return;
+	}
+	const nextEnabled = core.state.goal.skipAuditor === true;
+	const result = core.goalService.apply(ctx, {
+		reconcile: false,
+		refreshFromDisk: true,
+		mutate: (g) => ({ ...g, skipAuditor: g.skipAuditor === true ? undefined : true, updatedAt: nowIso() }),
+		ledger: (written) => [{ type: "auditor_toggled" as const, goalId: written.id, enabled: nextEnabled, at: written.updatedAt }],
+	});
+	if (!result.ok) {
+		ctx.ui.notify("Could not toggle the auditor: " + result.message, "error");
+		return;
+	}
+	core.goalService.flushTurn(ctx); // P1-3: user-visible setting change persists now, not at turn end
+	core.updateUI(ctx);
+	ctx.ui.notify(nextEnabled ? "Auditor enabled for this goal." : "Auditor disabled for this goal.", "info");
+}
+
+function replaceGoal(core: GoalCore, config: GoalCreationConfig, ctx: ExtensionContext, startNow = true, verificationContract?: string, tokenBudget?: number): void {
+	const goal = createGoal(config);
+	goal.scheduler = newGoalScheduler(ctx.sessionManager.getSessionId());
+	if (verificationContract) goal.verificationContract = verificationContract;
+	if (config.taskList) goal.taskList = config.taskList;
+	if (typeof tokenBudget === "number" && tokenBudget > 0) goal.tokenBudget = Math.floor(tokenBudget);
+	const result = core.goalService.create(ctx, {
+		goal,
+	ledger: [
+		{
+			type: "goal_created",
+			goalId: goal.id,
+			objective: goal.objective,
+			sisyphus: goal.sisyphus,
+			autoContinue: goal.autoContinue,
+			at: goal.createdAt,
+		},
+		...(goal.taskList ? [{
+			type: "task_list_set" as const,
+			goalId: goal.id,
+			taskCount: goal.taskList.tasks.length,
+			blockCompletion: goal.taskList.blockCompletion,
+			at: goal.createdAt,
+		}] : []),
+	],
+	});
+	if (result.focusChanged) core.appendFocusEntry(result.goalId, "created");
+	core.beginAccounting();
+	ctx.ui.notify(`${buildGoalRunningNotification(config)}\nBudget: ${goal.tokenBudget === undefined ? "none" : `${goal.tokenBudget} tokens`}`, "info");
+	if (startNow && core.state.goal?.autoContinue) core.scheduler.kickoff(ctx);
+}
+
+function accountingBlocked(core: GoalCore): boolean {
+	return core.scheduler.isDenied() || (!!core.runningGoalId && core.runningGoalId !== core.state.goal?.id);
+}
+
+function beginAccounting(core: GoalCore): void {
+	if (accountingBlocked(core) || core.scheduler.isWaiting() || core.interruption.isHeld() || core.state.goal?.status !== "active") {
+		core.clearActiveAccounting();
+		return;
+	}
+	core.accounting.begin(core.state.goal.id);
+}
+
+function accountProgress(core: GoalCore, budgetWarningsFired: Set<string>, ctx: ExtensionContext, completedTurnTokens?: number): void {
+	if (accountingBlocked(core)) return core.clearActiveAccounting();
+	const { state, accounting, goalService, runtime, updateUI } = core;
+	// Completed goals are pending archival at turn_end.
+	if (state.goal?.activePath && state.goal.status !== "complete" && !core.reconcileFocusedGoalFromDisk(ctx, { preserveMemoryUsage: true })) return;
+	if (state.goal?.status !== "active" || !accounting.isActiveFor(state.goal.id)) return core.beginAccounting();
+
+	const { tokens, seconds } = accounting.charge({ completedTurnTokens });
+	if (tokens === 0 && seconds === 0) return;
+
+	const next = cloneGoal(state.goal);
+	next.usage.tokensUsed += tokens;
+	next.usage.activeSeconds += seconds;
+	next.updatedAt = nowIso();
+	state.goal = next;
+	core.persist(ctx);
+	applyGoalBudget(ctx, state.goal, { goalService, runtime, accounting, budgetWarningsFired, loadedCommands: core.loadedCommands, updateUI });
+}
+
 export function createGoalCore(
 	pi: ExtensionAPI,
 	dependencies: { runCompletionAuditor?: typeof runGoalCompletionAuditor } = {},
@@ -59,15 +191,14 @@ export function createGoalCore(
 	let goalsById = new Map<string, GoalRecord>();
 	let focusedGoalId: string | null = null;
 	let focusRevision = 0;
-	let hasExplicitSessionFocus = false;
 
 	function assignFocusedGoalId(next: string | null): void {
 		if (focusedGoalId !== next) {
    focusRevision += 1;
-   activeAudit?.cancel("Goal focus changed during completion audit.");
+   core.activeAudit?.cancel("Goal focus changed during completion audit.");
   }
 		focusedGoalId = next;
-  if (profileInitialized && !draftingProfile) installGoalToolProfile(tasksEnabled);
+  if (profileInitialized && !draftingProfile) installGoalToolProfile(core.tasksEnabled);
 	}
 
 	function focusedOperationToken(goalId: string): { goalId: string; revision: number } {
@@ -119,10 +250,10 @@ export function createGoalCore(
 			goalsById = pool;
 		},
 		getFocusedGoalId: () => focusedGoalId,
-		assignFocusedGoalId: (goalId) => assignFocusedGoalId(goalId),
-		focusToken: (goalId) => focusedOperationToken(goalId),
-		isTokenCurrent: (token) => isFocusedOperationCurrent(token),
-		appendFocusEntry: (goalId, reason) => appendFocusEntry(goalId, reason),
+		assignFocusedGoalId,
+		focusToken: focusedOperationToken,
+		isTokenCurrent: isFocusedOperationCurrent,
+		appendFocusEntry,
 		onFocusedGoalLost: (lostGoalId, ctx) => {
 			clearStoppedRuntimeState();
 			updateUI(ctx as unknown as ExtensionContext);
@@ -131,32 +262,25 @@ export function createGoalCore(
 			if (goal.status !== "active" || !goal.autoContinue) clearContinuationState();
 			if (goal.status !== "active") clearActiveAccounting();
 		},
-		onFocusChanged: () => {
-			clearContinuationState();
-			clearActiveAccounting();
-		},
+		onFocusChanged: clearStoppedRuntimeState,
 		onDiagnostic: (diagnostic) => {
 			// Non-fatal failure sink: ledger appends must never roll back the
 			// authoritative state write, but they stay observable.
 			console.warn(`[pi-goal] ${diagnostic.source} diagnostic: ${diagnostic.message}`);
 		},
 	});
-	let runningGoalId: string | null = null;
-	let terminalInputUnsubscribe: (() => void) | null = null;
-	let auditProgress: AuditorWidgetProgress | null = null;
-	let auditAnimationTimer: ReturnType<typeof setInterval> | null = null;
-	let auditResult: { verdict: AuditVerdict; report: string; at: string } | null = null;
+
 	let auditResultClearTimer: ReturnType<typeof setTimeout> | null = null;
 
 	function setAuditResult(verdict: AuditVerdict, report: string): void {
 		const result = { verdict, report, at: nowIso() };
-		auditResult = result;
+		core.auditResult = result;
 		if (auditResultClearTimer) clearTimeout(auditResultClearTimer);
 		// Short-lived foreground display (§2.5): the card is visible while the
 		// user reads it, then the normal dashboard returns automatically.
 		auditResultClearTimer = setTimeout(() => {
-			if (auditResult !== result) return;
-			auditResult = null;
+			if (core.auditResult !== result) return;
+			core.auditResult = null;
 			auditResultClearTimer = null;
 			goalWidgetComponentRef.current?.invalidate();
 		}, 6000);
@@ -167,27 +291,17 @@ export function createGoalCore(
 	function clearAuditResult(): void {
 		if (auditResultClearTimer) clearTimeout(auditResultClearTimer);
 		auditResultClearTimer = null;
-		auditResult = null;
+		core.auditResult = null;
 	}
-	let activeAudit: ActiveGoalAudit | null = null;
+
  function invalidateSession(): void {
   focusRevision += 1;
-  activeAudit?.cancel("Session replaced or shut down during completion audit.");
+  core.activeAudit?.cancel("Session replaced or shut down during completion audit.");
  }
 
-	let goalModalDepth = 0;
-	let debugMode = false;
 	// §10: unified dashboard expansion state (compact vs expanded task view),
 	// owned by the core so it survives host-side widget re-instantiation.
 	let dashboardExpanded = false;
-
-	// Per-turn flags reset in turn_start (#4, C9 fix).
-	// goalWorkToolCalledThisTurn: tracks meaningful work attempts for Oracle.
-	// Scheduler idle pacing accumulates activity across the whole logical run.
-	// turn-stop guard, stale checkpoint, continuation scheduling, and one-time
-	// steering reminders live in `runtime` (extensions/goal-runtime.ts);
-	// token/time accounting lives in `accounting` (extensions/goal-accounting.ts).
-	let goalWorkToolCalledThisTurn = false;
 
 	let scheduler: GoalScheduler;
 	let interruption: GoalInterruption;
@@ -207,85 +321,46 @@ export function createGoalCore(
 			);
 		},
 		getGoal: () => state.goal,
-		isActionable: (goalId) => isActionableContinuationGoal(goalId),
+		isActionable: isActionableContinuationGoal,
 	});
 	const accounting = new GoalAccounting();
 
-	// Whether the task tools are advertised, decided once at session start from
-	// settings (disableTasks). Stage 4 replaces them with the two task tools.
-	let tasksEnabled = true;
- let profileInitialized = false;
- let draftingProfile = false;
+	let profileInitialized = false;
+	let draftingProfile = false;
 
-	// Transient runtime state: set when the user aborts a running audit via
-	// Escape. No ledger event is appended from the low-level abort callback;
-	// the completion flow appends exactly one canonical event after the
-	// user's dialog choice (follow-up Stage 2).
-
-	/**
-	 * Install the fixed three/five goal-tool profile. Called only after session
-	 * initialization and after a settings change that toggles disableTasks.
-	 * Lifecycle transitions, focus changes, status changes, and compaction never
-	 * add/remove/restore goal tools, and this never mutates the host's ordinary
-	 * work-tool selection. On success the module-level tasksEnabled tracker is
-	 * updated to the installed value, so callers can compare the effective
-	 * setting against the last profile actually installed (used by the settings
-	 * menu to detect repeated disableTasks toggles across one menu session).
-	 */
-	function installGoalToolProfile(tasksEnabledArg: boolean): void {
-  profileInitialized = true;
-  draftingProfile = false;
+	function installGoalToolProfile(enabled: boolean): void {
+		profileInitialized = true;
+		draftingProfile = false;
 		try {
-			const current = new Set(pi.getActiveTools());
-			for (const knownGoalTool of ALL_REGISTERED_GOAL_TOOLS) current.delete(knownGoalTool);
-			for (const goalTool of applicableGoalTools(state.goal, tasksEnabledArg)) current.add(goalTool);
-			const next = [...current].sort();
-			const before = [...pi.getActiveTools()].sort();
-			// Idempotent: never rebuild (or re-report) a profile that is already
-			// installed. Lifecycle transitions must not churn the tool surface.
-			if (next.length !== before.length || next.some((name, index) => name !== before[index])) {
-				pi.setActiveTools([...current]);
-			}
-			tasksEnabled = tasksEnabledArg;
+			installTools(pi, applicableGoalTools(state.goal, enabled));
+			core.tasksEnabled = enabled;
 		} catch (err) {
 			console.error("[pi-goal] installGoalToolProfile error:", err instanceof Error ? err.message : String(err));
 		}
 	}
 
-	/**
-	 * Install the transient drafting profile. This is the sole permitted
-	 * exception to the fixed execution three/five profile: it is entered only
-	 * by an explicit user drafting command and is removed on confirm/cancel.
-	 */
 	function installDraftingToolProfile(): void {
-  draftingProfile = true;
+		draftingProfile = true;
 		try {
-			const current = new Set(pi.getActiveTools());
-			for (const knownGoalTool of ALL_REGISTERED_GOAL_TOOLS) current.delete(knownGoalTool);
-			for (const goalTool of DRAFTING_GOAL_TOOLS) current.add(goalTool);
-			const next = [...current].sort();
-			const before = [...pi.getActiveTools()].sort();
-			if (next.length !== before.length || next.some((name, index) => name !== before[index])) {
-				pi.setActiveTools([...current]);
-			}
+			installTools(pi, DRAFTING_GOAL_TOOLS);
 		} catch (err) {
 			console.error("[pi-goal] installDraftingToolProfile error:", err instanceof Error ? err.message : String(err));
 		}
 	}
 
 	function stopAuditAnimation(): void {
-		if (auditAnimationTimer) {
-			clearInterval(auditAnimationTimer);
-			auditAnimationTimer = null;
+		if (core.auditAnimationTimer) {
+			clearInterval(core.auditAnimationTimer);
+			core.auditAnimationTimer = null;
 		}
 	}
 
 	function abortAudit(_ctx: ExtensionContext): void {
-  if (!activeAudit || activeAudit.phase !== "running") return;
-  activeAudit.phase = "awaiting-choice";
-  activeAudit.controller.abort();
+  if (!core.activeAudit || core.activeAudit.phase !== "running") return;
+  core.activeAudit.phase = "awaiting-choice";
+  core.activeAudit.controller.abort();
   stopAuditAnimation();
-  auditProgress = null;
+  core.auditProgress = null;
   goalWidgetComponentRef.current?.invalidate();
  }
 
@@ -334,7 +409,7 @@ export function createGoalCore(
 	let focusStorageRoot: string | undefined;
 	let externalFocusRoot = false;
 	function appendFocusEntry(goalId: string | null, reason: GoalFocusReason): void {
-		hasExplicitSessionFocus = true;
+		core.hasExplicitSessionFocus = true;
 		pi.appendEntry(FOCUS_ENTRY, { ...goalFocusDetails(goalId, reason), ...(externalFocusRoot ? { storageRoot: focusStorageRoot } : {}) });
 	}
 
@@ -345,13 +420,14 @@ export function createGoalCore(
 		opts: { recordLedger?: boolean } = {},
 	): void {
 		const previousGoalId = focusedGoalId;
-		if (previousGoalId !== goalId) { interruption?.reset(); if (ctx.hasUI) ctx.ui.setStatus("goal-interrupt", undefined); scheduler.takeover(ctx); }
-		if (previousGoalId !== goalId) goalService.flushTurn(ctx); // P1-3: persist the old buffer before switching focus
-		assignFocusedGoalId(goalId && goalsById.has(goalId) ? goalId : null);
-		if (previousGoalId !== focusedGoalId) {
-			clearContinuationState();
-			clearActiveAccounting();
+		if (previousGoalId !== goalId) {
+			interruption.reset();
+			if (ctx.hasUI) ctx.ui.setStatus("goal-interrupt", undefined);
+			scheduler.takeover(ctx);
+			goalService.flushTurn(ctx);
 		}
+		assignFocusedGoalId(goalId && goalsById.has(goalId) ? goalId : null);
+		if (previousGoalId !== focusedGoalId) clearStoppedRuntimeState();
 		appendFocusEntry(focusedGoalId, reason);
 		// Append ledger event for focus changes
 		try {
@@ -374,7 +450,7 @@ export function createGoalCore(
 	}
 
 	function armFocusedContinuation(ctx: ExtensionContext): void {
-		beginAccounting();
+		core.beginAccounting();
 		if (state.goal?.status === "active" && state.goal.autoContinue) queueContinuation(ctx, true);
 	}
 
@@ -385,44 +461,6 @@ export function createGoalCore(
 		clearStoppedRuntimeState();
 		appendFocusEntry(null, reason);
 		updateUI(ctx);
-	}
-
-	function beginAccounting(): void {
-		if (scheduler?.isDenied() || (runningGoalId && runningGoalId !== state.goal?.id)) { clearActiveAccounting(); return; }
-		if (scheduler?.isWaiting() || interruption?.isHeld()) { clearActiveAccounting(); return; }
-		if (!state.goal || (state.goal.status !== "active")) {
-			clearActiveAccounting();
-			return;
-		}
-		accounting.begin(state.goal.id);
-	}
-
-	function goalForDisplay(): GoalRecord | null {
-		// P1-12: extracted live-usage view.
-		return liveDisplayGoal(state.goal, accounting);
-	}
-
-	function accountProgress(ctx: ExtensionContext, opts: { completedTurnTokens?: number } = {}): void {
-		if (scheduler?.isDenied() || (runningGoalId && runningGoalId !== state.goal?.id)) { clearActiveAccounting(); return; }
-		// Skip disk reconciliation for complete goals — they are pending archival at turn_end.
-		if (state.goal?.activePath && state.goal?.status !== "complete" && !reconcileFocusedGoalFromDisk(ctx, { preserveMemoryUsage: true })) return;
-		if (!state.goal || state.goal.status !== "active" || !accounting.isActiveFor(state.goal.id)) {
-			beginAccounting();
-			return;
-		}
-
-		// Serialized idempotent charge: never double-charges the same interval.
-		const { tokens, seconds } = accounting.charge({ completedTurnTokens: opts.completedTurnTokens });
-		if (tokens === 0 && seconds === 0) return;
-
-		const next = cloneGoal(state.goal);
-		next.usage.tokensUsed += tokens;
-		next.usage.activeSeconds += seconds;
-		next.updatedAt = nowIso();
-		state.goal = next;
-		persist(ctx);
-
-		applyGoalBudget(ctx, state.goal, { goalService, runtime, accounting, budgetWarningsFired, loadedCommands: core.loadedCommands, updateUI });
 	}
 
 	function syncGoalPromptFromDisk(ctx: ExtensionContext): boolean {
@@ -454,16 +492,17 @@ export function createGoalCore(
 	const stall = createGoalStallMonitor(() => state.goal, goalService);
 	const { touchGoalActivity, checkStall } = stall;
 	const budgetWarningsFired = new Set<string>(); // "goalId:budget:threshold"
+	const goalForDisplay = () => liveDisplayGoal(state.goal, accounting);
 	const { updateUI, clearGoalWidget } = createGoalUi({
 		getGoal: () => state.goal,
 		getPool: () => goalsById,
 		isInterruptionHeld: () => interruption.isHeld(),
-		goalForDisplay: () => goalForDisplay(),
-		getAuditProgress: () => auditProgress,
-		getDebugMode: () => debugMode,
+		goalForDisplay,
+		getAuditProgress: () => core.auditProgress,
+		getDebugMode: () => core.debugMode,
 		getStalled: () => stall.isStalled(),
 		getExpanded: () => dashboardExpanded,
-		getAuditResult: () => auditResult,
+		getAuditResult: () => core.auditResult,
 		getLoadedCommands: () => core.loadedCommands,
 		componentRef: goalWidgetComponentRef,
 	});
@@ -480,33 +519,11 @@ export function createGoalCore(
   focusStorageRoot = storage.goalStorageRoot;
   externalFocusRoot = focusStorageRoot !== path.resolve(storage.cwd, ".pi/goals");
   goalsById = pool;
-		tasksEnabled = !loadGoalSettings(ctx.cwd).disableTasks;
+		core.tasksEnabled = !loadGoalSettings(ctx.cwd).disableTasks;
 		assignFocusedGoalId(null);
-		hasExplicitSessionFocus = false;
-		let focusEntry: GoalFocusEntry | null = null;
-		let legacyGoal: GoalRecord | null = null;
-		let legacyStateSeen = false;
-		for (let i = entries.length - 1; i >= 0; i--) {
-			const entry = entries[i] as { type?: string; customType?: string; data?: unknown };
-			if (entry.type !== "custom") continue;
-			if (!focusEntry && entry.customType === FOCUS_ENTRY) {
-				focusEntry = normalizeGoalFocusEntry(entry.data);
-			}
-			if (!legacyStateSeen && entry.customType === STATE_ENTRY) {
-				legacyGoal = normalizeGoalRecord(asRecord(entry.data)?.goal);
-				legacyStateSeen = true;
-			}
-			if (focusEntry && legacyStateSeen) break;
-		}
-		if (legacyGoal && legacyGoal.status !== "complete") {
-			legacyGoal = sanitizeGoalPaths(ctx, mergeGoalPromptFromDisk(ctx, legacyGoal));
-		}
-		if (focusEntry && (focusEntry.storageRoot ?? path.resolve(ctx.cwd, ".pi/goals")) !== focusStorageRoot) {
-			focusEntry = { ...focusEntry, focusedGoalId: null };
-			legacyGoal = null;
-		}
-		if (focusStorageRoot !== path.resolve(ctx.cwd, ".pi/goals")) legacyGoal = null;
-		hasExplicitSessionFocus = focusEntry !== null;
+		core.hasExplicitSessionFocus = false;
+		const { focusEntry, legacyGoal } = branchFocus(ctx, entries, focusStorageRoot);
+		core.hasExplicitSessionFocus = focusEntry !== null;
 		assignFocusedGoalId(resolveSessionFocus({ pool: goalsById, focusEntry, legacyGoal, autoSelectSingleGoal: settings.autoSelectSingleGoal }));
 		if (!focusEntry && focusedGoalId) {
 			try {
@@ -519,7 +536,7 @@ export function createGoalCore(
 			}
 		}
 		clearStoppedRuntimeState();
-		runningGoalId = null;
+		core.runningGoalId = null;
 		updateUI(ctx);
 	}
 
@@ -527,12 +544,9 @@ export function createGoalCore(
 		const previousGoalId = state.goal?.id ?? null;
 		state.goal = next;
 		const focusChanged = previousGoalId !== focusedGoalId;
-		if (focusChanged) {
-			clearContinuationState();
-			clearActiveAccounting();
-		}
+		if (focusChanged) clearStoppedRuntimeState();
 		if (focusReason && focusChanged) appendFocusEntry(focusedGoalId, focusReason);
-		if (!state.goal || (state.goal.status !== "active") || !state.goal.autoContinue) {
+		if (state.goal?.status !== "active" || !state.goal.autoContinue) {
 			clearContinuationState();
 		}
 		if (!state.goal || state.goal.status === "paused" || state.goal.status === "complete") {
@@ -585,44 +599,11 @@ export function createGoalCore(
 	}
 
 	function pauseActiveGoal(ctx: ExtensionContext): void {
-		if (!state.goal || state.goal.status !== "active") return;
-		const pausedGoalId = state.goal.id;
+		if (state.goal?.status !== "active") return;
 		// User-initiated pause (Esc / aborted turn). Clear any stale agent pause reason.
 		state.goal = { ...state.goal, autoContinue: false, pauseReason: undefined, pauseSuggestedAction: undefined };
 		stopActiveGoal("paused", "user", ctx);
 		ctx.ui.notify("Goal paused.", "info");
-	}
-
-	/**
-	 * §auditor-toggle: flip the focused goal's independent-auditor setting.
-	 * Persisted per-goal (revision-safe via goalService.apply), recorded as an
-	 * auditor_toggled ledger event, reflected in the dashboard, and announced.
-	 * Inert when no goal is focused or the goal is complete; the widget's
-	 * modal-depth guard keeps it inert while a goal modal is open.
-	 */
-	function toggleGoalAuditor(ctx: ExtensionContext): void {
-		if (!state.goal) {
-			ctx.ui.notify("No focused goal to toggle the auditor for.", "info");
-			return;
-		}
-		if (state.goal.status === "complete") {
-			ctx.ui.notify("This goal is complete; the auditor no longer applies.", "info");
-			return;
-		}
-		const nextEnabled = state.goal.skipAuditor === true;
-		const result = goalService.apply(ctx, {
-			reconcile: false,
-			refreshFromDisk: true,
-			mutate: (g) => ({ ...g, skipAuditor: g.skipAuditor === true ? undefined : true, updatedAt: nowIso() }),
-			ledger: (written) => [{ type: "auditor_toggled" as const, goalId: written.id, enabled: nextEnabled, at: written.updatedAt }],
-		});
-		if (!result.ok) {
-			ctx.ui.notify("Could not toggle the auditor: " + result.message, "error");
-			return;
-		}
-		goalService.flushTurn(ctx); // P1-3: user-visible setting change persists now, not at turn end
-		updateUI(ctx);
-		ctx.ui.notify(nextEnabled ? "Auditor enabled for this goal." : "Auditor disabled for this goal.", "info");
 	}
 
 	function flushGoalTransaction(ctx: ExtensionContext): void {
@@ -635,43 +616,11 @@ export function createGoalCore(
 	}
 
 	function enterGoalModal(): void {
-		goalModalDepth++;
+		core.goalModalDepth++;
 	}
 
 	function exitGoalModal(): void {
-		goalModalDepth = Math.max(0, goalModalDepth - 1);
-	}
-
-	function replaceGoal(config: GoalCreationConfig, ctx: ExtensionContext, startNow = true, verificationContract?: string, tokenBudget?: number): void {
-		const goal = createGoal(config);
-		goal.scheduler = newGoalScheduler(ctx.sessionManager.getSessionId());
-		if (verificationContract) goal.verificationContract = verificationContract;
-		if (config.taskList) goal.taskList = config.taskList;
-		if (typeof tokenBudget === "number" && tokenBudget > 0) goal.tokenBudget = Math.floor(tokenBudget);
-		const result = goalService.create(ctx, {
-			goal,
-		ledger: [
-			{
-				type: "goal_created",
-				goalId: goal.id,
-				objective: goal.objective,
-				sisyphus: goal.sisyphus,
-				autoContinue: goal.autoContinue,
-				at: goal.createdAt,
-			},
-			...(goal.taskList ? [{
-				type: "task_list_set" as const,
-				goalId: goal.id,
-				taskCount: goal.taskList.tasks.length,
-				blockCompletion: goal.taskList.blockCompletion,
-				at: goal.createdAt,
-			}] : []),
-		],
-		});
-		if (result.focusChanged) appendFocusEntry(result.goalId, "created");
-		beginAccounting();
-		ctx.ui.notify(`${buildGoalRunningNotification(config)}\nBudget: ${goal.tokenBudget === undefined ? "none" : `${goal.tokenBudget} tokens`}`, "info");
-		if (startNow && state.goal?.autoContinue) scheduler.kickoff(ctx);
+		core.goalModalDepth = Math.max(0, core.goalModalDepth - 1);
 	}
 
 	const core: GoalCore = {
@@ -688,76 +637,20 @@ export function createGoalCore(
 		get focusRevision() {
 			return focusRevision;
 		},
-		get hasExplicitSessionFocus() {
-			return hasExplicitSessionFocus;
-		},
-		set hasExplicitSessionFocus(value: boolean) {
-			hasExplicitSessionFocus = value;
-		},
-		get runningGoalId() {
-			return runningGoalId;
-		},
-		set runningGoalId(value: string | null) {
-			runningGoalId = value;
-		},
-		get auditProgress() {
-			return auditProgress;
-		},
-		set auditProgress(value: AuditorWidgetProgress | null) {
-			auditProgress = value;
-		},
-		get auditResult() {
-			return auditResult;
-		},
-		set auditResult(value: { verdict: AuditVerdict; report: string; at: string } | null) {
-			auditResult = value;
-		},
+		hasExplicitSessionFocus: false,
+		runningGoalId: null,
+		terminalInputUnsubscribe: null,
+		auditProgress: null,
+		auditAnimationTimer: null,
+		auditResult: null,
+		activeAudit: null,
+		goalModalDepth: 0,
+		goalWorkToolCalledThisTurn: false,
+		tasksEnabled: true,
+		debugMode: false,
 		setAuditResult,
 		clearAuditResult,
-		get auditAnimationTimer() {
-			return auditAnimationTimer;
-		},
-		set auditAnimationTimer(value: ReturnType<typeof setInterval> | null) {
-			auditAnimationTimer = value;
-		},
-		get activeAudit() {
-   return activeAudit;
-  },
-  set activeAudit(value: ActiveGoalAudit | null) {
-   activeAudit = value;
-  },
-		get goalModalDepth() {
-			return goalModalDepth;
-		},
-		set goalModalDepth(value: number) {
-			goalModalDepth = value;
-		},
-  invalidateSession,
-
-		get goalWorkToolCalledThisTurn() {
-			return goalWorkToolCalledThisTurn;
-		},
-		set goalWorkToolCalledThisTurn(value: boolean) {
-			goalWorkToolCalledThisTurn = value;
-		},
-		get tasksEnabled() {
-			return tasksEnabled;
-		},
-		set tasksEnabled(value: boolean) {
-			tasksEnabled = value;
-		},
-		get debugMode() {
-			return debugMode;
-		},
-		set debugMode(value: boolean) {
-			debugMode = value;
-		},
-		get terminalInputUnsubscribe() {
-			return terminalInputUnsubscribe;
-		},
-		set terminalInputUnsubscribe(value: (() => void) | null) {
-			terminalInputUnsubscribe = value;
-		},
+		invalidateSession,
 		toggleDashboardExpanded() {
 			dashboardExpanded = !dashboardExpanded;
 			goalWidgetComponentRef.current?.invalidate();
@@ -797,9 +690,9 @@ export function createGoalCore(
 		updateFocusedGoal,
 		armFocusedContinuation,
 		removeFocusedGoal,
-		beginAccounting,
+		beginAccounting: () => beginAccounting(core),
 		goalForDisplay,
-		accountProgress,
+		accountProgress: (ctx, opts) => accountProgress(core, budgetWarningsFired, ctx, opts?.completedTurnTokens),
 		syncGoalPromptFromDisk,
 		persist,
 		refreshGoalDisplayFromDisk,
@@ -810,12 +703,12 @@ export function createGoalCore(
 		archiveCurrentGoal,
 		stopActiveGoal,
 		pauseActiveGoal,
-		toggleGoalAuditor,
+		toggleGoalAuditor: ctx => toggleGoalAuditor(core, ctx),
 		queueContinuation,
 		flushGoalTransaction,
 		touchGoalActivity,
 		checkStall,
-		replaceGoal,
+		replaceGoal: (...args) => replaceGoal(core, ...args),
 	};
 	interruption = new GoalInterruption(core);
 	scheduler = new GoalScheduler(core);
