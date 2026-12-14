@@ -22,71 +22,17 @@ import { currentGoalContextParts } from "./goal-events/goal-context-parts.ts";
 
 export { compactGoalCheckpointContext } from "./goal-events/checkpoint-context.ts";
 
-/**
- * The goal extension's lifecycle event handlers (context, turn_start,
- * tool_call, tool_execution_end, turn_end, message_end, session_start,
- * session_before_compact, session_compact, session_tree, before_agent_start,
- * agent_end, agent_settled, session_shutdown). All state flows through the
- * GoalCore.
- */
-export function registerGoalEvents(core: GoalCore): void {
+function registerTurnEvents(core: GoalCore): void {
 	const { pi } = core;
-	// Transients are keyed per session: the context hook of session B must never
-	// overwrite the set that session A's provider request will consume.
-	const liveRetention = new LiveTailRetention();
-	const sessionKeyFor = (ctx?: ExtensionContext): string =>
-		ctx?.sessionManager?.getSessionId?.() ? JSON.stringify([ctx.sessionManager.getSessionId(), ctx.model?.provider, ctx.model?.id]) : "unidentified";
- type SessionOwner = {ctx: ExtensionContext; manager: ExtensionContext["sessionManager"]; storage: GoalStorageContext; keys: Set<string>};
- let session: SessionOwner | undefined;
- const contexts = new WeakMap<object, SessionOwner>();
- const leases = new Map<string, SessionOwner>();
- pi.on("before_provider_request", (event, ctx) => {
-  if (ctx && contexts.has(ctx) && contexts.get(ctx) !== session) return;
-  try {
-   if (session && ctx && ctx.sessionManager !== session.manager) return;
-   return cacheGoalHistory(event.payload, liveRetention.contents(sessionKeyFor(ctx)));
-  }
-  catch (error) { if (!isStaleExtensionContextError(error)) throw error; }
- });
-	let continuationAfterSettleFor: string | null = null;
-	let networkErrorRecoveryAfterSettleFor: string | null = null;
-
-	registerGoalContext(pi, (input, ctx) => {
-		const filtered = filterGoalSessionContext(input);
-		const messages = compactGoalCheckpointContext(filtered ?? input, core.state.goal) ?? filtered;
-		const base = messages ?? input;
-  if (contexts.has(ctx) && contexts.get(ctx) !== session) return messages;
-  try {if (session && ctx.sessionManager !== session.manager) return messages;}
-  catch (error) {if (isStaleExtensionContextError(error)) return messages; throw error;}
-  // Reassert startup rejection only for the current host's provider boundary.
-  if (core.scheduler.isDenied()) ctx.abort?.();
-  if (session) contexts.set(ctx, session);
-		const sessionKey = sessionKeyFor(ctx);
-  if (session) {
-   leases.set(sessionKey, session);
-   session.keys.add(sessionKey);
-   if (leases.size > 16) leases.delete(leases.keys().next().value!);
-   if (session.keys.size > 16) session.keys.delete(session.keys.values().next().value!);
-  }
-		if (sessionKey === "unidentified") liveRetention.clear(sessionKey);
-		const parts = currentGoalContextParts(core, ctx);
-		if (parts) {
-			// Retain previously sent tails verbatim at their anchors so this
-			// request extends the previous one instead of displacing its tail.
-			// Only genuinely new state/counters content is appended.
-			const { messages: retained } = liveRetention.apply(sessionKey, base, { state: parts.state, counters: parts.counters });
-			return retained;
-		}
-		liveRetention.clear(sessionKey);
-		return messages;
-	});
+	function pauseOnUserAbort(ctx: ExtensionContext): void {
+		if (ctx.signal?.aborted && !core.interruption.ignoreAbort() && !core.interruption.isHeld()) core.pauseActiveGoal(ctx);
+	}
 
 	pi.on("agent_start", async (_event, ctx) => { core.scheduler.begin(ctx); });
 	pi.on("message_start", async (event, ctx) => { core.scheduler.message(ctx, event.message); });
 	pi.on("turn_start", async (_event, ctx) => {
 		if (core.scheduler.isDenied()) return;
 		core.scheduler.turn(ctx);
-		// Per-turn flag resets (#4 + C9 fix).
 		core.advanceTurnSeq();
 		core.goalWorkToolCalledThisTurn = false;
 		core.beginAccounting();
@@ -95,7 +41,6 @@ export function registerGoalEvents(core: GoalCore): void {
 		core.updateUI(ctx);
 	});
 
-	// #4 + C9 fix + Phase 5 C3: gate in-turn tool calls based on lifecycle state.
 	pi.on("tool_call", async (event, ctx) => {
 		const stoppedGoalId = core.currentTurnStoppedGoalId();
 		if (core.scheduler.isDenied()) return { block: true, reason: `Stale goal dispatch; use ${commandHint("goal-resume", core.loadedCommands)}.` };
@@ -168,7 +113,7 @@ export function registerGoalEvents(core: GoalCore): void {
 			// Pause only on a genuine user abort (signal fired). A provider- or
 			// transport-side abort without the signal routes into recovery via
 			// agent_end instead of stranding the goal.
-			if (ctx.signal?.aborted && !core.interruption.ignoreAbort() && !core.interruption.isHeld()) core.pauseActiveGoal(ctx);
+			pauseOnUserAbort(ctx);
 			return;
 		}
 		// Provider failures are not completed work: do not turn one failed turn
@@ -188,14 +133,207 @@ export function registerGoalEvents(core: GoalCore): void {
 	});
 
 	pi.on("message_end", async (event, ctx) => {
-		// Signal-aware: see turn_end — only user aborts pause; provider-side
-		// aborts are handled by agent_end's recovery path.
-		if (!core.scheduler.isDenied() && isAbortedAssistantMessage(event.message) && ctx.signal?.aborted && !core.interruption.ignoreAbort() && !core.interruption.isHeld()) core.pauseActiveGoal(ctx);
+		if (!core.scheduler.isDenied() && isAbortedAssistantMessage(event.message)) pauseOnUserAbort(ctx);
 		const raw = asRecord(event.message);
 		if (raw?.role === "custom" && raw.customType === GOAL_EVENT_ENTRY && raw.display !== false) {
 			return { message: { ...event.message, display: false } as typeof event.message };
 		}
 	});
+}
+
+function registerAgentEvents(core: GoalCore) {
+	const { pi } = core;
+
+	let continuationAfterSettleFor: string | null = null;
+	let networkErrorRecoveryAfterSettleFor: string | null = null;
+
+	function clearPending(): void {
+		continuationAfterSettleFor = null;
+		networkErrorRecoveryAfterSettleFor = null;
+	}
+
+	pi.on("before_agent_start", async (event, ctx) => {
+		core.advanceTurnSeq();
+  if (!hasActiveDraft(core)) core.installGoalToolProfile(!loadGoalSettings(ctx.cwd).disableTasks);
+		const incomingGoalId = event.messageType === "custom"
+			? goalEventMessageId(event.message) : extractGoalIdFromInjectedMessage(event.prompt ?? "");
+		if (event.messageType !== "custom" && !incomingGoalId) core.interruption.continueWithUser(ctx);
+
+		// If this turn was triggered by a hidden goal checkpoint that no longer
+		// matches the active goal, abort the whole turn instead of letting the
+		// model act on a stale instruction.
+		if (incomingGoalId !== null) {
+			// Reconcile from disk to pick up any external state changes before
+			// evaluating whether the checkpoint is actionable.
+			core.reconcileFocusedGoalFromDisk(ctx);
+			core.runtime.setCheckpoint(incomingGoalId);
+			// This can be the hidden checkpoint dispatched by the network-error
+			// timer. Clear ordinary continuation bookkeeping but retain the
+			// consecutive recovery count for a later failed retry.
+			core.clearContinuationState(false);
+			if (!core.isActionableContinuationGoal(incomingGoalId)) {
+				try {
+					core.scheduler.rejectCheckpoint(ctx);
+				} catch {}
+				core.updateUI(ctx);
+				return;
+			}
+			core.runtime.setCheckpoint(null);
+		} else {
+			// A user-driven turn — clear any queued continuation so we don't
+			// double-fire after the user's own message returns. Also reset the
+			// autoContinue nudge state so the user always gets a fresh chain.
+			core.runtime.setCheckpoint(null);
+			core.clearContinuationState();
+			networkErrorRecoveryAfterSettleFor = null;
+		}
+
+		core.reconcileFocusedGoalFromDisk(ctx);
+		core.runningGoalId = core.state.goal?.status === "active" ? core.state.goal.id : null;
+	});
+
+	pi.on("agent_end", async (event, ctx) => {
+		const endedGoalId = core.runningGoalId;
+		core.runningGoalId = null;
+		clearPending();
+		if (core.scheduler.isDenied()) return;
+
+		// Account for any tokens from aborted in-flight assistant messages so
+		// they are not silently lost (but charge them to the original goal).
+		const abortedTokens = event.messages
+			.filter(isAbortedAssistantMessage)
+			.reduce((sum, message) => sum + assistantTurnTokens(message), 0);
+		if (abortedTokens > 0 && endedGoalId && core.state.goal?.id === endedGoalId) {
+			core.accountProgress(ctx, { completedTurnTokens: abortedTokens });
+		}
+
+		// Keep any prior recovery attempt while Pi finishes its own automatic
+		// retries. A user-driven path resets it through the default argument.
+		core.runtime.clearContinuationState(false);
+		if (!core.state.goal || core.state.goal.status !== "active" || !core.state.goal.autoContinue) return;
+		if (endedGoalId && core.state.goal.id !== endedGoalId) return;
+		if (!core.reconcileFocusedGoalFromDisk(ctx)) return;
+		// A genuine user abort pauses the goal. An assistant message with
+		// stopReason "aborted" WITHOUT a user abort signal is a provider- or
+		// transport-side termination (e.g. after Pi exhausts its retries) —
+		// pausing there stranded goals during outages, so it routes into the
+		// same bounded recovery as classified transient errors instead.
+		if (core.interruption.isHeld() || core.interruption.ignoreAbort()) return;
+		if (ctx.signal?.aborted) {
+			core.pauseActiveGoal(ctx);
+			return;
+		}
+		const retry = hasNetworkErrorAssistantMessage(event.messages) || hasAbortedAssistantMessage(event.messages);
+		const success = !retry && !hasErrorAssistantMessage(event.messages);
+		if (success) core.runtime.clearNetworkErrorBackoff();
+		core.persist(ctx);
+		core.updateUI(ctx);
+		// Only agent_settled runs after Pi's retries, compaction and queued messages.
+		if (retry) networkErrorRecoveryAfterSettleFor = core.state.goal.id;
+		if (success) continuationAfterSettleFor = core.state.goal.id;
+	});
+
+	pi.on("agent_settled", async (event, ctx) => {
+		if (!core.auditMessages.flush(ctx, pi)) return;
+		const goalId = continuationAfterSettleFor;
+		continuationAfterSettleFor = null;
+		const networkErrorGoalId = networkErrorRecoveryAfterSettleFor;
+		networkErrorRecoveryAfterSettleFor = null;
+		if (core.scheduler.isDenied()) {
+			core.runningGoalId = null;
+			core.runtime.setCheckpoint(null);
+			core.scheduler.settled(ctx, false);
+			return;
+		}
+		const resumedInterruptedTurn = core.interruption.ignoreAbort() && !core.interruption.isHeld();
+		// Startup cancellation may leave no assistant message or request signal.
+		if (event.aborted) {
+			const abortedGoalId = goalId ?? networkErrorGoalId ?? core.runningGoalId;
+			core.runningGoalId = null;
+			if (abortedGoalId && !core.interruption.ignoreAbort(abortedGoalId) && !core.interruption.isHeld(abortedGoalId) && core.state.goal?.id === abortedGoalId && core.state.goal.status === "active") core.pauseActiveGoal(ctx);
+			core.scheduler.settled(ctx, false);
+			core.interruption.settled();
+			if (resumedInterruptedTurn) core.scheduler.schedule(ctx);
+			return;
+		}
+		core.interruption.settled();
+		core.scheduler.settled(ctx, !!goalId && core.isActionableContinuationGoal(goalId));
+		if (resumedInterruptedTurn) core.scheduler.schedule(ctx);
+		if (goalId && core.isActionableContinuationGoal(goalId)) return;
+		if (!networkErrorGoalId || !core.isActionableContinuationGoal(networkErrorGoalId)) return;
+		const recovery = loadGoalSettings(ctx.cwd).networkRecovery;
+		const policy = recovery
+			? { maxAttempts: recovery.maxAttempts, maxDelayMs: recovery.maxDelayMs }
+			: undefined;
+		const plan = core.runtime.scheduleNetworkErrorRetry(ctx, core.state.goal!, policy);
+		if (plan) {
+			const cap = plan.maxAttempts > 0 ? `/${plan.maxAttempts}` : ", unbounded";
+			ctx.ui.notify(
+				`Provider network error. Retrying the goal in ${Math.round(plan.delayMs / 1000)}s (recovery ${plan.attempt}${cap}).`,
+				"warning",
+			);
+			return;
+		}
+		// Only reachable under a configured bounded cap (maxAttempts > 0).
+		ctx.ui.notify(
+			"Provider network errors persisted after all recovery attempts. The goal remains active; resume it when the provider is healthy.",
+			"warning",
+		);
+	});
+	return clearPending;
+}
+
+export function registerGoalEvents(core: GoalCore): void {
+	const { pi } = core;
+	// Transients are keyed per session: the context hook of session B must never
+	// overwrite the set that session A's provider request will consume.
+	const liveRetention = new LiveTailRetention();
+	const sessionKeyFor = (ctx?: ExtensionContext): string =>
+		ctx?.sessionManager?.getSessionId?.() ? JSON.stringify([ctx.sessionManager.getSessionId(), ctx.model?.provider, ctx.model?.id]) : "unidentified";
+ type SessionOwner = {ctx: ExtensionContext; manager: ExtensionContext["sessionManager"]; storage: GoalStorageContext; keys: Set<string>};
+ let session: SessionOwner | undefined;
+ const contexts = new WeakMap<object, SessionOwner>();
+ const leases = new Map<string, SessionOwner>();
+ pi.on("before_provider_request", (event, ctx) => {
+  if (ctx && contexts.has(ctx) && contexts.get(ctx) !== session) return;
+  try {
+   if (session && ctx && ctx.sessionManager !== session.manager) return;
+   return cacheGoalHistory(event.payload, liveRetention.contents(sessionKeyFor(ctx)));
+  }
+  catch (error) { if (!isStaleExtensionContextError(error)) throw error; }
+ });
+
+	registerGoalContext(pi, (input, ctx) => {
+		const filtered = filterGoalSessionContext(input);
+		const messages = compactGoalCheckpointContext(filtered ?? input, core.state.goal) ?? filtered;
+		const base = messages ?? input;
+  if (contexts.has(ctx) && contexts.get(ctx) !== session) return messages;
+  try {if (session && ctx.sessionManager !== session.manager) return messages;}
+  catch (error) {if (isStaleExtensionContextError(error)) return messages; throw error;}
+  // Reassert startup rejection only for the current host's provider boundary.
+  if (core.scheduler.isDenied()) ctx.abort?.();
+  if (session) contexts.set(ctx, session);
+		const sessionKey = sessionKeyFor(ctx);
+  if (session) {
+   leases.set(sessionKey, session);
+   session.keys.add(sessionKey);
+   if (leases.size > 16) leases.delete(leases.keys().next().value!);
+   if (session.keys.size > 16) session.keys.delete(session.keys.values().next().value!);
+  }
+		if (sessionKey === "unidentified") liveRetention.clear(sessionKey);
+		const parts = currentGoalContextParts(core, ctx);
+		if (parts) {
+			// Retain previously sent tails verbatim at their anchors so this
+			// request extends the previous one instead of displacing its tail.
+			// Only genuinely new state/counters content is appended.
+			const { messages: retained } = liveRetention.apply(sessionKey, base, { state: parts.state, counters: parts.counters });
+			return retained;
+		}
+		liveRetention.clear(sessionKey);
+		return messages;
+	});
+
+	registerTurnEvents(core);
 
  /** Detach first; every local cleanup runs even when host or persistence throws. */
  function teardown(ctx: ExtensionContext): void {
@@ -207,8 +345,7 @@ export function registerGoalEvents(core: GoalCore): void {
    try {action();} catch (error) {if (!isStaleExtensionContextError(error)) failure ??= error;}
   };
   run(() => core.invalidateSession());
-  continuationAfterSettleFor = null;
-  networkErrorRecoveryAfterSettleFor = null;
+  clearPending();
   run(() => core.interruption.settled());
   run(() => core.interruption.reset());
   run(() => core.auditMessages.clear());
@@ -316,149 +453,7 @@ export function registerGoalEvents(core: GoalCore): void {
 
  pi.on("session_tree", (_event, ctx) => startSession({}, ctx));
 
-	pi.on("before_agent_start", async (event, ctx) => {
-		core.advanceTurnSeq();
-  if (!hasActiveDraft(core)) core.installGoalToolProfile(!loadGoalSettings(ctx.cwd).disableTasks);
-		const incomingGoalId = event.messageType === "custom"
-			? goalEventMessageId(event.message) : extractGoalIdFromInjectedMessage(event.prompt ?? "");
-		if (event.messageType !== "custom" && !incomingGoalId) core.interruption.continueWithUser(ctx);
-
-		// If this turn was triggered by a hidden goal checkpoint that no longer
-		// matches the active goal, abort the whole turn instead of letting the
-		// model act on a stale instruction.
-		if (incomingGoalId !== null) {
-			// Reconcile from disk to pick up any external state changes before
-			// evaluating whether the checkpoint is actionable.
-			core.reconcileFocusedGoalFromDisk(ctx);
-			core.runtime.setCheckpoint(incomingGoalId);
-			// This can be the hidden checkpoint dispatched by the network-error
-			// timer. Clear ordinary continuation bookkeeping but retain the
-			// consecutive recovery count for a later failed retry.
-			core.clearContinuationState(false);
-			if (!core.isActionableContinuationGoal(incomingGoalId)) {
-				try {
-					core.scheduler.rejectCheckpoint(ctx);
-				} catch {}
-				core.updateUI(ctx);
-				return;
-			}
-			core.runtime.setCheckpoint(null);
-		} else {
-			// A user-driven turn — clear any queued continuation so we don't
-			// double-fire after the user's own message returns. Also reset the
-			// autoContinue nudge state so the user always gets a fresh chain.
-			core.runtime.setCheckpoint(null);
-			core.clearContinuationState();
-			networkErrorRecoveryAfterSettleFor = null;
-		}
-
-		core.reconcileFocusedGoalFromDisk(ctx);
-		core.runningGoalId = core.state.goal?.status === "active" ? core.state.goal.id : null;
-	});
-
-	pi.on("agent_end", async (event, ctx) => {
-		const endedGoalId = core.runningGoalId;
-		core.runningGoalId = null;
-		continuationAfterSettleFor = null;
-		networkErrorRecoveryAfterSettleFor = null;
-		if (core.scheduler.isDenied()) return;
-
-		// Account for any tokens from aborted in-flight assistant messages so
-		// they are not silently lost (but charge them to the original goal).
-		const abortedTokens = event.messages
-			.filter(isAbortedAssistantMessage)
-			.reduce((sum, message) => sum + assistantTurnTokens(message), 0);
-		if (abortedTokens > 0 && endedGoalId && core.state.goal?.id === endedGoalId) {
-			core.accountProgress(ctx, { completedTurnTokens: abortedTokens });
-		}
-
-		// Keep any prior recovery attempt while Pi finishes its own automatic
-		// retries. A user-driven path resets it through the default argument.
-		core.runtime.clearContinuationState(false);
-		if (!core.state.goal || core.state.goal.status !== "active" || !core.state.goal.autoContinue) return;
-		if (endedGoalId && core.state.goal.id !== endedGoalId) return;
-		if (!core.reconcileFocusedGoalFromDisk(ctx)) return;
-		// A genuine user abort pauses the goal. An assistant message with
-		// stopReason "aborted" WITHOUT a user abort signal is a provider- or
-		// transport-side termination (e.g. after Pi exhausts its retries) —
-		// pausing there stranded goals during outages, so it routes into the
-		// same bounded recovery as classified transient errors instead.
-		if (core.interruption.isHeld() || core.interruption.ignoreAbort()) return;
-		if (ctx.signal?.aborted) {
-			if (!core.interruption.ignoreAbort() && !core.interruption.isHeld()) core.pauseActiveGoal(ctx);
-			return;
-		}
-		// Provider failures are not completed work: persist and refresh the
-		// display, but never queue a continuation for a run whose messages
-		// include an assistant error (danim47c pattern).
-		if (hasNetworkErrorAssistantMessage(event.messages) || hasAbortedAssistantMessage(event.messages)) {
-			core.persist(ctx);
-			core.updateUI(ctx);
-			networkErrorRecoveryAfterSettleFor = core.state.goal.id;
-			return;
-		}
-		if (hasErrorAssistantMessage(event.messages)) {
-			core.persist(ctx);
-			core.updateUI(ctx);
-			return;
-		}
-		core.runtime.clearNetworkErrorBackoff();
-		core.persist(ctx);
-		core.updateUI(ctx);
-		// agent_end runs before pi finishes retries, compaction, terminating-tool
-		// settlement, and queued messages. Starting the continuation timer here
-		// can poll a stale busy context. agent_settled is the first point where
-		// Pi guarantees no automatic work remains.
-		continuationAfterSettleFor = core.state.goal.id;
-	});
-
-	pi.on("agent_settled", async (event, ctx) => {
-		if (!core.auditMessages.flush(ctx, pi)) return;
-		const goalId = continuationAfterSettleFor;
-		continuationAfterSettleFor = null;
-		const networkErrorGoalId = networkErrorRecoveryAfterSettleFor;
-		networkErrorRecoveryAfterSettleFor = null;
-		if (core.scheduler.isDenied()) {
-			core.runningGoalId = null;
-			core.runtime.setCheckpoint(null);
-			core.scheduler.settled(ctx, false);
-			return;
-		}
-		const resumedInterruptedTurn = core.interruption.ignoreAbort() && !core.interruption.isHeld();
-		// Startup cancellation may leave no assistant message or request signal.
-		if (event.aborted) {
-			const abortedGoalId = goalId ?? networkErrorGoalId ?? core.runningGoalId;
-			core.runningGoalId = null;
-			if (abortedGoalId && !core.interruption.ignoreAbort(abortedGoalId) && !core.interruption.isHeld(abortedGoalId) && core.state.goal?.id === abortedGoalId && core.state.goal.status === "active") core.pauseActiveGoal(ctx);
-			core.scheduler.settled(ctx, false);
-			core.interruption.settled();
-			if (resumedInterruptedTurn) core.scheduler.schedule(ctx);
-			return;
-		}
-		core.interruption.settled();
-		core.scheduler.settled(ctx, !!goalId && core.isActionableContinuationGoal(goalId));
-		if (resumedInterruptedTurn) core.scheduler.schedule(ctx);
-		if (goalId && core.isActionableContinuationGoal(goalId)) return;
-		if (!networkErrorGoalId || !core.isActionableContinuationGoal(networkErrorGoalId)) return;
-		const recovery = loadGoalSettings(ctx.cwd).networkRecovery;
-		const policy = recovery
-			? { maxAttempts: recovery.maxAttempts, maxDelayMs: recovery.maxDelayMs }
-			: undefined;
-		const plan = core.runtime.scheduleNetworkErrorRetry(ctx, core.state.goal!, policy);
-		if (plan) {
-			const cap = plan.maxAttempts > 0 ? `/${plan.maxAttempts}` : ", unbounded";
-			ctx.ui.notify(
-				`Provider network error. Retrying the goal in ${Math.round(plan.delayMs / 1000)}s (recovery ${plan.attempt}${cap}).`,
-				"warning",
-			);
-			return;
-		}
-		// Only reachable under a configured bounded cap (maxAttempts > 0).
-		ctx.ui.notify(
-			"Provider network errors persisted after all recovery attempts. The goal remains active; resume it when the provider is healthy.",
-			"warning",
-		);
-	});
+	const clearPending = registerAgentEvents(core);
 
  pi.on("session_shutdown", async (_event, ctx) => {
   // A delayed shutdown of a previously observed owner cannot touch its successor.
@@ -468,7 +463,7 @@ export function registerGoalEvents(core: GoalCore): void {
    if (!isStaleExtensionContextError(error)) throw error;
    if (session && contexts.get(ctx) !== session) {
     // An unseen stale callback cannot retire an owner whose host is still live.
-    try {session.ctx.sessionManager; return;}
+    try {void session.ctx.sessionManager; return;}
     catch (ownerError) {if (!isStaleExtensionContextError(ownerError)) throw ownerError;}
    }
   }
