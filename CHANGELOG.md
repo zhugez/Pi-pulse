@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## [3.4.2] - 2026-12-14
+
+### Changed
+
+- Remove the `@typesafe-ai/sdk` dependency and the Jev provider modules that no code loaded. Installs are smaller. Advisor and Jev work as before.
+- Simplify Goal internals: ledger validation, goal state, lifecycle events and drafting. Goal commands, tools and saved goals work as before.
+
 ## [3.4.1] - 2026-12-14
 
 ### Fixed
