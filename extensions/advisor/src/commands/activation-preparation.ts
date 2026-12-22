@@ -114,6 +114,7 @@ export const prepareActivationModels = async (
     executorEffort: modelRefs.executorEffort,
     selectAdvisor: plan.selectAdvisor,
     selectExecutor: plan.selectExecutor,
+    selectFallback: true,
   });
 
   if (!selection) {

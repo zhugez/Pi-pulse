@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- Advisor: `/advisor-models` opens a menu with the Executor, Advisor and fallback models. Select one to change only that model. Before, the command asked for all three each time. Each change is saved at once, and Esc closes the menu.
+
 ### Fixed
 
 - Claude CLI: wait up to 30 seconds, not 5, for the `claude --version` check before a new CLI process starts. A slow check failed with `spawnSync /bin/sh ETIMEDOUT`.

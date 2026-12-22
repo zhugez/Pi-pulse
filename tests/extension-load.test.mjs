@@ -26,19 +26,21 @@ test('Advisor saves consecutive model switches through the Pi loader, even befor
   writeFileSync(file, JSON.stringify({ advisor: 'claude-cli/old', advisorEffort: 'low', alwaysOn: false }));
 
   for (const [id, effort] of [['claude-opus-5-5', 'high'], ['old', 'low']]) {
-    const searches = ['', id, ''];
-    const levels = ['Default (Model Default)', effort];
+    let menus = 0;
     await command.handler('', {
       cwd: dir,
       hasUI: true,
       modelRegistry: { getAvailable: () => models },
       ui: {
         notify: (message, level) => assert.notEqual(level, 'error', message),
-        select: () => levels.shift(),
+        select: (title, choices) => {
+          if (title !== 'Advisor models') return effort;
+          return menus++ === 0 ? choices.find((row) => row.startsWith('Advisor')) : undefined;
+        },
         custom: (create) => {
           let selected;
           const picker = create({ requestRender() {} }, {}, { matches: () => false }, (value) => { selected = value; });
-          for (const char of searches.shift()) picker.handleInput(char);
+          for (const char of id) picker.handleInput(char);
           picker.handleInput('\r');
           return selected;
         },

@@ -27,6 +27,7 @@ export interface AdvisorModelPickerOptions {
   executorEffort: string | undefined;
   selectAdvisor: boolean;
   selectExecutor: boolean;
+  selectFallback: boolean;
 }
 
 export const selectAdvisorModels = async (
@@ -132,42 +133,41 @@ export const selectAdvisorModels = async (
     advisorEffort = selectedEffort(selectedAdvisorEffort);
   }
 
-  const selectedFallback = await ctx.ui.custom<string | undefined>(
-    (tui, theme, keybindings, done) =>
-      new SearchableModelSelector({
-        allOptions: [
-          FALLBACK_ADVISOR_MODEL_DISABLED,
-          ...new Set([
-            ...allOptions,
-            ...(refs || !advisorFallbackModel ? [] : [advisorFallbackModel]),
-          ]),
-          // The runtime rejects a fallback that equals the primary Advisor.
-        ].filter((ref) => ref !== advisor),
-        currentOption: advisorFallbackModel ?? FALLBACK_ADVISOR_MODEL_DISABLED,
-        keybindings,
-        onCancel: () => done(undefined),
-        onSelect: done,
-        theme,
-        title: "Select Fallback Advisor Model (optional)",
-        tui,
-      })
-  );
+  if (options.selectFallback) {
+    const selectedFallback = await ctx.ui.custom<string | undefined>(
+      (tui, theme, keybindings, done) =>
+        new SearchableModelSelector({
+          allOptions: [
+            FALLBACK_ADVISOR_MODEL_DISABLED,
+            ...new Set([
+              ...allOptions,
+              ...(refs || !advisorFallbackModel ? [] : [advisorFallbackModel]),
+            ]),
+            // The runtime rejects a fallback that equals the primary Advisor.
+          ].filter((ref) => ref !== advisor),
+          currentOption:
+            advisorFallbackModel ?? FALLBACK_ADVISOR_MODEL_DISABLED,
+          keybindings,
+          onCancel: () => done(undefined),
+          onSelect: done,
+          theme,
+          title: "Select Fallback Advisor Model (optional)",
+          tui,
+        })
+    );
 
-  if (selectedFallback === undefined) {
-    return undefined;
-  }
+    if (selectedFallback === undefined) {
+      return undefined;
+    }
 
-  advisorFallbackModel =
-    selectedFallback === FALLBACK_ADVISOR_MODEL_DISABLED
-      ? undefined
-      : selectedFallback;
-
-  if (!advisor) {
-    return undefined;
+    advisorFallbackModel =
+      selectedFallback === FALLBACK_ADVISOR_MODEL_DISABLED
+        ? undefined
+        : selectedFallback;
   }
 
   return {
-    advisor,
+    advisor: advisor ?? "",
     advisorEffort,
     advisorFallbackModel,
     executor: executor ?? "",
