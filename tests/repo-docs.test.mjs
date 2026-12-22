@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, globSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 
 // Pi does not export its changelog parser, so load the file that Pi itself runs.
@@ -33,4 +34,23 @@ test('every manifest entry path exists', () => {
 
 test('README names the package license', () => {
   assert.equal(readFileSync('README.md', 'utf8').match(/^## License\n\n(.+)$/m)?.[1], pkg.license);
+});
+
+const guides = ['README.md', ...globSync('extensions/*/README.md')];
+
+test('README links, repository paths and headings are valid', () => {
+  for (const file of guides) {
+    const text = readFileSync(file, 'utf8').replace(/^```[^]*?^```/gm, '');
+    const headings = text.match(/^## .+$|^### .+$/gm) ?? [];
+    assert.equal(new Set(headings).size, headings.length, `${file} has two sections with the same heading`);
+    for (const [, link] of text.matchAll(/\]\((?![a-z]+:|#)([^)#\s]+)[^)]*\)/g))
+      assert.ok(existsSync(join(dirname(file), link)), `${file} links to missing ${link}`);
+    for (const [, path] of text.matchAll(/`((?:extensions|tests|docs|bench)\/[\w./-]+)`/g))
+      assert.ok(existsSync(path) || existsSync(join(dirname(file), path)), `${file} names missing ${path}`);
+  }
+});
+
+test('root instructions stay below 400 bytes', () => {
+  // The ablation found no gain from longer instructions. Put a new rule in a test or lint instead.
+  assert.ok(readFileSync('AGENTS.md').length <= 400);
 });

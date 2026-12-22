@@ -156,7 +156,7 @@ The adapter pins the executable, configuration, and accepted baseline by SHA-256
 
 Commit `invar.json`, `.invar/.gitignore`, and `.invar/accepted.json` for review. Commands run with your filesystem and network access. Use deterministic commands: timestamps, random values, or unstable output can cause regressions. Verification does not approve new behavior or replace the baseline.
 
-### CRAP gate (`/crap`)
+### Comment checker
 
 Port of [`pi-comment-checker`](https://github.com/code-yeongyu/pi-comment-checker) (MIT, see `NOTICE`). After a file edit it feeds the change to the native `@code-yeongyu/comment-checker` tree-sitter binary and appends the verdict to the tool result, so redundant comments get flagged in the same turn they are written.
 
@@ -397,6 +397,20 @@ The agent drafts an objective and task plan with you, then keeps working while t
 ```
 
 Tools: `get_goal`, `create_goal`, `update_goal`, `set_goal_tasks`, `update_goal_task`, `goal_question`, `goal_questionnaire`, `propose_goal_draft`.
+
+### Session handoff (`/session-handoff`)
+
+XingchiAPI reports a limit of 100 model replies per session. After 80 replies in a session, this extension summarizes the conversation and continues in a new Pi session. The original session stays available. Goal, todo and Ponytail state move with it. The summary is saved in `~/.pi/agent/session-handoffs/`.
+
+```text
+/session-handoff status
+/session-handoff now
+/session-handoff off
+```
+
+`off` lasts until reload. Set the threshold with `pi --session-handoff-turns 80` or `PI_SESSION_HANDOFF_TURNS` (0 to 90, 0 disables).
+
+If a handoff fails, automatic retries stop and the warning names the source session. Retry with `/session-handoff now`, or reopen the source with `pi --session <source.jsonl>`.
 
 ### Todo
 
