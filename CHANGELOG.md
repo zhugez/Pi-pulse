@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [3.5.0] - 2026-12-23
+
 ### Changed
 
 - Advisor: `/advisor-models` opens a menu with the Executor, Advisor and fallback models. Select one to change only that model. Before, the command asked for all three each time. Each change is saved at once, and Esc closes the menu.
