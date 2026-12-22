@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- Claude CLI: wait up to 30 seconds, not 5, for the `claude --version` check before a new CLI process starts. A slow check failed with `spawnSync /bin/sh ETIMEDOUT`.
+
 ## [3.4.3] - 2026-12-14
 
 ### Changed

@@ -82,7 +82,7 @@ export function spawnClaude(
   const piContext = usesPiContext();
   if (piContext) {
     assertContextCliVersion(
-      execSync("claude --version", { stdio: "pipe", timeout: 5000 }).toString(),
+      execSync("claude --version", { stdio: "pipe", timeout: 30000 }).toString(),
     );
   }
   if (
