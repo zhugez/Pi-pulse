@@ -4,5 +4,40 @@
     "node": true
   },
   "plugins": ["import"],
-  "ignorePatterns": ["node_modules/", ".pi/", "dist/"]
+  "ignorePatterns": ["node_modules/", ".pi/", "dist/"],
+  "overrides": [
+    {
+      "files": ["extensions/subscription-usage/data.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["*"],
+                "message": "data.ts is pure validation: no filesystem, network, or Pi dependencies."
+              }
+            ]
+          }
+        ],
+        "no-restricted-globals": ["error", "fetch", "process"]
+      }
+    },
+    {
+      "files": ["extensions/subscription-usage/cache.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["*", "!node:*", "!./data.ts", "!proper-lockfile"],
+                "message": "cache.ts owns persistence only: it must not reach session state, UI, or providers."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
 }

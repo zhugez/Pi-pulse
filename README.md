@@ -467,4 +467,4 @@ The `codex-accounts.json`, `auth.json`, `antigravity-accounts.json`, and `gemini
 
 ## License
 
-MIT
+GPL-3.0-only
