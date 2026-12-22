@@ -27,6 +27,7 @@ import {
   gateDecisionEffect,
   gateFailureEffectForMode,
   updateAdvisorUsageStatus,
+  withoutVerdict,
 } from "./gate-policy.ts";
 import { adviceForGateText } from "./gate-protocol.ts";
 import { advisorModelIsAllowed } from "./model-access.ts";
@@ -119,7 +120,7 @@ const applyGateDecision = (
 ): ToolCallEventResult | undefined => {
   if (!result.ok) {
     session.recordInvocation({
-      executionEffect: gateFailureEffectForMode(failureMode),
+      executionEffect: gateFailureEffectForMode(withoutVerdict(failureMode)),
       failure: result.category,
       kind: "gate",
       model: modelRefs.advisor,
@@ -132,9 +133,7 @@ const applyGateDecision = (
       result.category,
       result.message,
       ctx,
-      session,
-      failureMode,
-      herdrBlock
+      withoutVerdict(failureMode)
     );
 
     sendAutomaticGateFailure(
@@ -215,9 +214,7 @@ export const handleAutomaticGate = async (
       "budget-exhausted",
       "Advisor gate call budget is exhausted.",
       ctx,
-      session,
-      failureMode,
-      herdrBlock
+      withoutVerdict(failureMode)
     );
 
     return failure.block ? { block: true, reason: failure.reason } : undefined;

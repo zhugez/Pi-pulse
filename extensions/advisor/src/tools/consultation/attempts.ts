@@ -1,4 +1,4 @@
-import { modelRefs } from "../../config/state.ts";
+import { modelRefs, splitRef } from "../../config/state.ts";
 import { collectTextStream, resolveConfiguredModel } from "../../model-stream.ts";
 import type { ConsultationContext } from "../consult-context.ts";
 import {
@@ -91,6 +91,26 @@ export const runAdvisorAttempt = async (
   };
 };
 
+/** Pi drops a reply that Anthropic hands to another model midway. Returns that other model, so it can be asked directly. */
+const handedOverTo = (
+  ctx: CollectAdvisorResponseOptions["ctx"],
+  primaryModel: string,
+  error: Error
+): string | undefined => {
+  if (!error.message.includes("mid-output model fallback")) {
+    return undefined;
+  }
+
+  const [provider, id] = splitRef(primaryModel);
+  const compat = ctx.modelRegistry.find(provider, id)?.compat;
+  const next =
+    compat && "allowedFallbackModels" in compat
+      ? compat.allowedFallbackModels?.[0]
+      : undefined;
+
+  return next && `${next.provider}/${next.model}`;
+};
+
 export const runFallbackAdvisorAttempt = async (
   options: CollectAdvisorResponseOptions,
   primaryModel: string,
@@ -100,11 +120,13 @@ export const runFallbackAdvisorAttempt = async (
   const { ctx } = options;
   let request = prepared;
 
-  if (!modelRefs.advisorFallbackModel) {
+  const fallbackModel =
+    modelRefs.advisorFallbackModel ??
+    handedOverTo(ctx, primaryModel, primaryError);
+
+  if (!fallbackModel) {
     throw primaryError;
   }
-
-  const fallbackModel = modelRefs.advisorFallbackModel;
 
   if (fallbackModel === primaryModel) {
     throw combinedFallbackError(

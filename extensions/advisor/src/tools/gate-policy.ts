@@ -30,18 +30,15 @@ export const updateAdvisorUsageStatus = (
   }
 };
 
-export const notifyLocalFailure = (
-  ctx: ExtensionContext,
-  message: string,
-  sessionBlocked = false
-) => {
+export const notifyLocalFailure = (ctx: ExtensionContext, message: string) => {
   if (ctx.hasUI) {
-    ctx.ui.notify(
-      `Advisor ${sessionBlocked ? "gate failure; session blocked" : "consultation failed"}: ${message}`,
-      "error"
-    );
+    ctx.ui.notify(`Advisor consultation failed: ${message}`, "error");
   }
 };
+
+/** A gate that got no verdict must not lock the session: only an Advisor "blocked" verdict may do that. */
+export const withoutVerdict = (mode: GateFailureMode) =>
+  mode === "block-session" ? "block-tool" : mode;
 
 export const gateFailureEffectForMode = (mode: GateFailureMode) => {
   if (mode === "warn-and-continue") {
@@ -70,30 +67,15 @@ export const failureEffect = (
   category: GateFailureCategory,
   message: string,
   ctx: ExtensionContext,
-  session: AdvisorSessionState,
-  failureMode: GateFailureMode,
-  herdrBlock: HerdrAdvisorBlock = herdrAdvisorBlock
+  failureMode: ReturnType<typeof withoutVerdict>
 ) => {
-  const reason = `Advisor gate ${category}: ${message}`;
-  notifyLocalFailure(ctx, message, failureMode === "block-session");
+  const reason = `Advisor gate ${category}: ${message}\nThe Advisor gave no verdict. Only this repeated call is blocked; other tool calls still work.`;
+  notifyLocalFailure(ctx, message);
   notifyHerdrAdvisorFailure("Advisor gate failure", reason);
 
-  if (failureMode === "warn-and-continue") {
-    return { block: false, effect: "continued" as const, reason };
-  }
-
-  if (failureMode === "block-tool") {
-    return { block: true, effect: "tool-blocked" as const, reason };
-  }
-
-  session.block(reason);
-  herdrBlock.set(reason);
-
-  if (advisorBlockOnBlockedRef) {
-    ctx.abort();
-  }
-
-  return { block: true, effect: "session-blocked" as const, reason };
+  return failureMode === "warn-and-continue"
+    ? { block: false, effect: "continued" as const, reason }
+    : { block: true, effect: "tool-blocked" as const, reason };
 };
 
 export const blockedDecisionEffect = (

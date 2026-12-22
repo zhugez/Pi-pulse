@@ -241,7 +241,7 @@ export const createSettingsItems = ({
     ),
     {
       currentValue: settings.failureMode ?? "block-session",
-      description: "Choose what happens when an Advisor gate fails.",
+      description: "Choose what an Advisor gate blocks. Without a verdict, block-session blocks only the repeated call.",
       id: "failureMode",
       label: "Gate failure mode",
       values: withCurrentValue(settings.failureMode ?? "block-session", [
