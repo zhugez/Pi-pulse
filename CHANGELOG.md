@@ -7,6 +7,7 @@
 - Claude CLI: wait up to 30 seconds, not 5, for the `claude --version` check before a new CLI process starts. A slow check failed with `spawnSync /bin/sh ETIMEDOUT`.
 - Advisor: a failed gate request no longer blocks every tool call until reload. It blocks only the repeated call, and the next repeat asks the Advisor again. This also applies when `gateFailureMode` is `block-session`, which now blocks the session only when the Advisor answers `blocked`.
 - Advisor: when Anthropic hands a reply to another model midway, Pulse asks that model directly. Before, the consultation failed with `unsupported mid-output model fallback`. A configured fallback Advisor model still takes priority.
+- Advisor: `/advisor-models` and `/advisor-settings` no longer offer the current Advisor model as its own fallback. That choice always failed.
 
 ## [3.4.3] - 2026-12-14
 

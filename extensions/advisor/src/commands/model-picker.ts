@@ -141,7 +141,8 @@ export const selectAdvisorModels = async (
             ...allOptions,
             ...(refs || !advisorFallbackModel ? [] : [advisorFallbackModel]),
           ]),
-        ],
+          // The runtime rejects a fallback that equals the primary Advisor.
+        ].filter((ref) => ref !== advisor),
         currentOption: advisorFallbackModel ?? FALLBACK_ADVISOR_MODEL_DISABLED,
         keybindings,
         onCancel: () => done(undefined),
