@@ -26,6 +26,7 @@ The collection combines Pi extensions, model providers, and workflow skills:
 - **ExoMind Second Brain** — persistent long-term memory runtime with hybrid graph recall, typed relations, and auto-capture across sessions.
 - **Gemini Web provider** — native zero-bridge access to Gemini Web with cookie rotation, slot routing, dynamic model discovery, and prompt-based tool calling.
 - **Ponytail mode** — "lazy senior dev" instructions that steer the agent toward the smallest working change, plus review/audit skills, via [`ponytail`](https://github.com/DietrichGebert/ponytail).
+- **Muse** — a user-invoked workflow router that selects the smallest relevant design skill, adds evidence-first review/treatment discipline, and runs bounded verification.
 - **Stella** — `/skill:stella` rewrites ambiguous technical English using ASD-STE100-inspired rules, with a bundled linter for structural checks.
 - **Goal** — `/goal` conversational goal planning with tasks, subtasks, persistent progress, and an independent completion auditor.
 - **Todo** — a persistent `todo` tool, `/todos`, and a live task panel above the editor.
