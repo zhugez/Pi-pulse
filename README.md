@@ -26,10 +26,7 @@ The collection combines Pi extensions, model providers, and workflow skills:
 - **ExoMind Second Brain** — persistent long-term memory runtime with hybrid graph recall, typed relations, and auto-capture across sessions.
 - **Gemini Web provider** — native zero-bridge access to Gemini Web with cookie rotation, slot routing, dynamic model discovery, and prompt-based tool calling.
 - **Ponytail mode** — "lazy senior dev" instructions that steer the agent toward the smallest working change, plus review/audit skills, via [`ponytail`](https://github.com/DietrichGebert/ponytail).
-- **Impeccable** — `/skill:impeccable` reviews and improves UI/UX for web and native apps.
-- **Muse** — a user-invoked workflow router that selects the smallest relevant design skill, adds evidence-first review/treatment discipline, and runs bounded verification.
 - **Stella** — `/skill:stella` rewrites ambiguous technical English using ASD-STE100-inspired rules, with a bundled linter for structural checks.
-- **witr** — `/skill:witr` looks up local processes and occupied ports. It reports the user of the process witr selects and traces what started that process. Requires Bash, `jq`, and the [witr CLI](https://github.com/pranshuparmar/witr#2-installation) on `PATH`.
 - **Goal** — `/goal` conversational goal planning with tasks, subtasks, persistent progress, and an independent completion auditor.
 - **Todo** — a persistent `todo` tool, `/todos`, and a live task panel above the editor.
 - **Advisor** — an on-demand second opinion through `ask_advisor` and configurable review gates, on a separate model.
@@ -49,7 +46,7 @@ Requires the standalone [Traceveil CLI](https://github.com/zhugez/traceveil), ve
 
 Reports open in a Pi dialog. Edits in that dialog are discarded. The command adds no report to model context or session history and runs no background hooks. It reads only the current saved file and selected leaf. Unsaved sessions and changed branches require another explicit request. Runs stop after 30 seconds or when either output stream exceeds 256 KiB.
 
-For finding details, run the complete CLI inspection command printed in the report. Its source, leaf and rule options preserve the reference. Findings describe recorded patterns rather than proven causes. Nested Code Mode telemetry can remain partial. The bundled `/skill:traceveil` guides agent-requested CLI analysis; those tool results enter the requesting agent's context.
+For finding details, run the complete CLI inspection command printed in the report. Its source, leaf and rule options preserve the reference. Findings describe recorded patterns rather than proven causes. Nested Code Mode telemetry can remain partial.
 
 ### Loop guard
 

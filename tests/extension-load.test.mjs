@@ -61,15 +61,14 @@ test('Advisor saves consecutive model switches through the Pi loader, even befor
   }
 });
 
-test('Traceveil command and skill load through Pi without an installed Traceveil binary', () => {
+test('Traceveil command loads through Pi without an installed Traceveil binary', () => {
   const agentDir = mkdtempSync(join(tmpdir(), 'pi-pulse-traceveil-load-'));
   try {
     const extension = join(agentDir, 'traceveil.ts');
     cpSync(new URL('../extensions/traceveil/index.ts', import.meta.url), extension);
-    const skill = fileURLToPath(new URL('../skills/traceveil/SKILL.md', import.meta.url));
     const result = spawnSync(
       process.env.PI_BIN ?? 'pi',
-      ['--offline', '--mode', 'rpc', '--no-session', '-ne', '-e', extension, '--no-skills', '--skill', skill],
+      ['--offline', '--mode', 'rpc', '--no-session', '-ne', '-e', extension, '--no-skills'],
       {
         cwd: agentDir,
         env: {
@@ -96,7 +95,6 @@ test('Traceveil command and skill load through Pi without an installed Traceveil
     assert.ok(response?.success, result.stderr);
     const names = response.data.commands.map((command) => command.name);
     assert.ok(names.includes('traceveil'));
-    assert.ok(names.includes('skill:traceveil'));
   } finally {
     rmSync(agentDir, { recursive: true, force: true });
   }

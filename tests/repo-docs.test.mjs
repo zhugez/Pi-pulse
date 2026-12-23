@@ -50,6 +50,12 @@ test('README links, repository paths and headings are valid', () => {
   }
 });
 
+test('README names only skills that this package ships', () => {
+  const roots = pkg.pi.skills;
+  for (const [, name] of readFileSync('README.md', 'utf8').matchAll(/\/skill:([a-z-]+)/g))
+    assert.ok(roots.some((root) => existsSync(join(root, name, 'SKILL.md'))), `README names missing skill ${name}`);
+});
+
 test('root instructions stay below 400 bytes', () => {
   // The ablation found no gain from longer instructions. Put a new rule in a test or lint instead.
   assert.ok(readFileSync('AGENTS.md').length <= 400);

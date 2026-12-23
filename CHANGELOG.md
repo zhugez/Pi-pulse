@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- Remove 27 bundled skills: `agent-browser`, `ask-matt`, `chrome-extensions`, `exomind`, `git-guardrails-claude-code`, `humanizer`, `impeccable`, `implement`, `modern-web-guidance`, `muse`, `resolving-merge-conflicts`, `retro`, `rust-engineering`, `teach`, `to-questionnaire`, `to-spec`, `to-tickets`, `traceveil`, `triage`, `wait-what`, `wayfinder`, `witr`, `wizard`, `writing-beats`, `writing-for-agents`, `writing-fragments`, `writing-shape`. In a test on two tasks in this repository, bundled skills did not improve the result. Copies you installed elsewhere stay in place. The `/traceveil` command and the ExoMind tools work as before.
+
 ## [3.5.0] - 2026-12-23
 
 ### Changed
