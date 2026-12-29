@@ -5,11 +5,16 @@
 ### Changed
 
 - Antigravity Pool: add Gemini Neon, Gemini Helium and the Nano Banana 3 image model. Gemini Neon, Helium and Hydrogen now offer the `xhigh` thinking level. Claude Opus 5.5 and Sonnet 5.5 use the 1M context window that Google advertises. Gemini 3.8 Flash uses the ID that Google still serves.
-- Antigravity Pool: new thinking levels that Google adds to a model appear after `/antigravity.refresh`, without a `pi-pulse` update. Duplicate entries such as `gemini-helium-xhigh` and `gemini-4-hydrogen-tiered` no longer appear in the model list.
+- Antigravity Pool: new thinking levels that Google adds to a model appear after `/antigravity.refresh`, without a `pi-pulse` update. Duplicate entries such as `gemini-helium-xhigh`, `gemini-4-hydrogen-tiered` and `gemini-2.5-flash` no longer appear in the model list.
+- Antigravity Pool: the 429 message and the README now explain that Google does not permit Antigravity credentials in third-party tools.
 
 ### Removed
 
 - Antigravity Pool: remove models that Google no longer serves: Gemini 4 Argon, Gemini 3.7, 3.6 and 3.5 Flash, Gemini 3.1 Pro, Claude Opus 4.6, Claude Sonnet 4.6 and GPT-OSS 120B. Select another model if a saved setting uses one of these.
+
+### Known issues
+
+- Antigravity Pool: Google can answer every request with a generic 429 while quota remains. In our tests, all models that Google still lists failed this way, so text and image generation with the new models is unverified.
 
 ## [4.0.0] - 2026-12-23
 

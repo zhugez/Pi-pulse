@@ -53,6 +53,20 @@ test("discovery folds level and tiered IDs into one model and prefers live metad
   assert.equal(models.find((m) => m.id === "gemini-3.8-flash")?.thinkingLevelMap?.medium, "medium");
 });
 
+test("discovery keeps tiered-only levels, ignores bad context sizes and hides legacy aliases", () => {
+  const { models, routing } = buildAntigravityCatalog(
+    {
+      "gemini-9-xenon-tiered-high": { displayName: "Gemini Xenon (High)", maxTokens: 500_000 },
+      "gemini-9-xenon-low": { displayName: "Gemini Xenon (Low)", maxTokens: 0 },
+      "gemini-2.5-flash-lite": { displayName: "Gemini 3.5 Flash Lite" },
+    },
+    fallback,
+  );
+  assert.equal(models.find((m) => m.id === "gemini-9-xenon")?.contextWindow, 500_000);
+  assert.equal(routing["gemini-9-xenon"]?.routing?.high, "gemini-9-xenon-tiered-high");
+  assert.ok(!models.some((m) => /tiered|2\.5/.test(m.id)));
+});
+
 test("xhigh and tiered runtime IDs share the family used for account support", () => {
   for (const id of ["gemini-helium-xhigh", "gemini-helium-tiered-high", "gemini-helium-tiered"]) {
     assert.equal(normalizeModelFamily(id), "gemini-helium");

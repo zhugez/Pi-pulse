@@ -309,6 +309,9 @@ Antigravity Pool is built into `pi-pulse`. For a new installation, sign in and s
 /model antigravity-pool/gemini-helium
 ```
 
+> [!WARNING]
+> Google does not permit Antigravity credentials in third-party tools, or pooling them across users ([Antigravity FAQ](https://antigravity.google/docs/faq)). Requests can fail with a generic 429 while quota remains. For permitted access, use a Gemini API key or run the official `agy` CLI.
+
 Startup does not migrate credentials. To keep a legacy OAuth login, close older Pi processes. In the profile you want to upgrade, run `/antigravity.migrate` once. The command moves the `antigravity` entry to `antigravity-pool` in the private `auth.json`. If both entries exist, the command reports the conflict and leaves both unchanged. Linked accounts stay intact. Do not run the command after logout unless you intend to restore the retained legacy login.
 
 After migration, restart Pi and select a model under `antigravity-pool`. Update saved `antigravity/...` model patterns and overrides to use `antigravity-pool/...`.

@@ -50,6 +50,8 @@ export function isSelectableRuntimeModelId(id: string): boolean {
   }
   if (/^(chat_|tab_)/i.test(id)) return false;
   if (/image|nano-banana/i.test(id)) return false;
+  // The backend serves Gemini 3.5 Flash Lite under these legacy IDs.
+  if (/^gemini-2\.5-flash/i.test(id)) return false;
   if (/-disabled$/i.test(id)) return false;
   return true;
 }
@@ -72,8 +74,8 @@ export function buildAntigravityCatalog(
     if (!isSelectableRuntimeModelId(runtimeId)) continue;
     if (info?.isInternal || info?.disabled === true) continue;
 
-    // `<model>-tiered-<level>` duplicates `<model>-<level>`.
-    if (runtimeId.includes("-tiered-")) continue;
+    // Prefer `<model>-<level>` when the backend also serves `<model>-tiered-<level>`.
+    if (runtimeId.includes("-tiered-") && rawModels[runtimeId.replace("-tiered-", "-")]) continue;
 
     const displayName = modelDisplayName(info);
     if (runtimeId.endsWith("-tiered")) {
@@ -86,7 +88,7 @@ export function buildAntigravityCatalog(
 
     const alias = RUNTIME_ALIASES[runtimeId];
     const suffix = alias ? undefined : parseThinkingSuffix(runtimeId);
-    const publicId = alias?.publicId ?? suffix?.baseId ?? runtimeId;
+    const publicId = alias?.publicId ?? suffix?.baseId.replace(/-tiered$/, "") ?? runtimeId;
     const group = ensureGroup(groups, publicId);
     absorbMetadata(group, info, displayName);
 
@@ -151,7 +153,9 @@ function absorbMetadata(
   else if (info?.supportsThinking === false && group.supportsThinking !== true) {
     group.supportsThinking = false;
   }
-  if (typeof info?.maxTokens === "number") group.contextWindow = info.maxTokens;
+  if (typeof info?.maxTokens === "number" && info.maxTokens > 0) {
+    group.contextWindow = Math.min(group.contextWindow ?? Infinity, info.maxTokens);
+  }
   if (info?.supportsImages === true) group.supportsImages = true;
   if (info?.supportsImages === false && group.supportsImages === undefined) {
     group.supportsImages = false;
