@@ -4,7 +4,7 @@ import type { AntigravityCatalog } from "./grouping.js";
 import { ANTIGRAVITY_ROUTING } from "./routing.js";
 import { ANTIGRAVITY_MODELS, ANTIGRAVITY_MODEL_ENUM, type ProviderModelConfig } from "./catalog.js";
 
-export { ANTIGRAVITY_ROUTING, LEGACY_PROVIDER_ID, PROVIDER_ID, PROVIDER_NAME, RUNTIME_MAX_OUTPUT_TOKENS, getMaxOutputTokens } from "./routing.js";
+export { ANTIGRAVITY_ROUTING, LEGACY_PROVIDER_ID, PROVIDER_ID, PROVIDER_NAME, getMaxOutputTokens } from "./routing.js";
 export { ANTIGRAVITY_MODELS, ANTIGRAVITY_MODEL_ENUM } from "./catalog.js";
 
 let currentModels: ProviderModelConfig[] = ANTIGRAVITY_MODELS;
@@ -53,29 +53,6 @@ export function getAntigravityRequestModelId(modelId: string, effort: string | u
     r.defaultRequestId ??
     modelId
   );
-}
-
-/**
- * If a next-gen model (e.g. Gemini 3.8 Flash) is not yet available on the backend,
- * provide a fallback runtime model ID (e.g. Gemini 3.7 Flash) to maintain availability.
- */
-export function getFallbackRuntimeModel(runtimeModel: string, effort?: string): string | undefined {
-  if (runtimeModel.startsWith("gemini-3.8-flash-")) {
-    return runtimeModel.replace("gemini-3.8-flash-", "gemini-3.7-flash-");
-  }
-  if (runtimeModel === "gemini-3.8-flash") {
-    return "gemini-3.7-flash-low";
-  }
-  if (runtimeModel === "gemini-3.7-flash-tiered") {
-    return getAntigravityRequestModelId("gemini-3.6-flash", effort);
-  }
-  if (runtimeModel.startsWith("gemini-3.7-flash-")) {
-    return runtimeModel.replace("gemini-3.7-flash-", "gemini-3.6-flash-");
-  }
-  if (runtimeModel === "gemini-3.7-flash") {
-    return "gemini-3.6-flash-low";
-  }
-  return undefined;
 }
 
 export type { ThinkingWire };

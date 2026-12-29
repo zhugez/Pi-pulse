@@ -21,8 +21,7 @@ export type ImageAspectRatio = (typeof IMAGE_ASPECT_RATIOS)[number];
 
 export const IMAGE_MODEL_FALLBACKS = [
   DEFAULT_IMAGE_MODEL,
-  "gemini-3-pro-image",
-  "gemini-3-pro-image-preview",
+  "gemini-nano-banana-3",
 ];
 const DEFAULT_IMAGE_DIR = join(".pi", "generated-images");
 export const MAX_PROMPT_CHARS = 8000;
@@ -39,7 +38,7 @@ export function assertSafeImageModel(modelId: string): string {
   if (id.length === 0 || id.length > 80) {
     throw new Error("Unsupported image model id.");
   }
-  if (!/^(gemini-[a-z0-9.+-]*image[a-z0-9.+-]*|imagen-[a-z0-9.+-]+)$/i.test(id)) {
+  if (!/^(gemini-[a-z0-9.+-]*(?:image|nano-banana)[a-z0-9.+-]*|imagen-[a-z0-9.+-]+)$/i.test(id)) {
     throw new Error(`Unsupported image model: ${id}`);
   }
   return id;

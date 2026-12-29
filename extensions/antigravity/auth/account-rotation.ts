@@ -15,7 +15,7 @@ export function normalizeModelFamily(modelId: string): string {
   if (lower === "gemini-3-flash-agent") return "gemini-3.5-flash";
   if (lower === "gemini-pro-agent") return "gemini-3.1-pro";
   return lower.replace(
-    /-(?:extra-low|extra-high|minimal|low|medium|high|thinking|tiered|disabled)$/i,
+    /(?:-tiered)?-(?:extra-low|extra-high|minimal|low|medium|xhigh|high|thinking|tiered|disabled)$/i,
     "",
   );
 }

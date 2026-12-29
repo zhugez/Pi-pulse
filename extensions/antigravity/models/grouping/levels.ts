@@ -8,6 +8,7 @@ const THINKING_SUFFIXES: Array<{ suffix: string; level: ThinkingLevel }> = [
   { suffix: "thinking", level: ThinkingEffort.High },
   { suffix: "minimal", level: ThinkingEffort.Minimal },
   { suffix: "medium", level: ThinkingEffort.Medium },
+  { suffix: "xhigh", level: ThinkingEffort.Xhigh },
   { suffix: "high", level: ThinkingEffort.High },
   { suffix: "low", level: ThinkingEffort.Low },
 ];
@@ -18,6 +19,7 @@ const DISPLAY_LEVELS: Array<{ pattern: RegExp; level: ThinkingLevel }> = [
   { pattern: /\(\s*thinking\s*\)/i, level: ThinkingEffort.High },
   { pattern: /\(\s*minimal\s*\)/i, level: ThinkingEffort.Minimal },
   { pattern: /\(\s*medium\s*\)/i, level: ThinkingEffort.Medium },
+  { pattern: /\(\s*xhigh\s*\)/i, level: ThinkingEffort.Xhigh },
   { pattern: /\(\s*high\s*\)/i, level: ThinkingEffort.High },
   { pattern: /\(\s*low\s*\)/i, level: ThinkingEffort.Low },
 ];
@@ -54,7 +56,7 @@ export function modelDisplayName(info: ModelInfoRaw | undefined): string | undef
 export function displayFamily(displayName: string | undefined): string | undefined {
   if (!displayName) return undefined;
   return displayName
-    .replace(/\s*\((?:extra\s*low|extra\s*high|low|medium|high|minimal|thinking)\)\s*$/i, "")
+    .replace(/\s*\((?:extra\s*low|extra\s*high|low|medium|xhigh|high|minimal|thinking)\)\s*$/i, "")
     .trim()
     .toLowerCase();
 }

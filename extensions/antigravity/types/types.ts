@@ -260,6 +260,8 @@ export type ModelInfoRaw = {
   apiProvider?: unknown;
   supportsThinking?: unknown;
   supportsImages?: unknown;
+  /** Context window, not the output limit. */
+  maxTokens?: unknown;
   recommended?: unknown;
   quotaInfo?: {
     remainingFraction?: unknown;

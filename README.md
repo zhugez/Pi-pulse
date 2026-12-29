@@ -21,7 +21,7 @@ The collection combines Pi extensions, model providers, and workflow skills:
 - **Subscription usage** — provider quota, reset countdowns, and DeepSeek balance/peak pricing.
 - **Live throughput** — streaming decode speed, final token rate, TTFT, and input/cache details.
 - **Fast mode** — `/fast [on|off|toggle]` requests Fast processing for allowlisted OpenAI Responses models, including `xingchiapi/gpt-6.1-sol`, without an external `pi-fast` package.
-- **[Antigravity Pool](#antigravity-pool)** — Google OAuth, Gemini/Claude/GPT-OSS model routing, quota diagnostics, linked-account failover, and image generation.
+- **[Antigravity Pool](#antigravity-pool)** — Google OAuth, Gemini/Claude model routing, quota diagnostics, linked-account failover, and image generation.
 - **Claude Code CLI provider** — use your Claude Pro/Max subscription from Pi coding agent via the local authenticated `claude` CLI with MCP tool bridge.
 - **ExoMind Second Brain** — persistent long-term memory runtime with hybrid graph recall, typed relations, and auto-capture across sessions.
 - **Gemini Web provider** — native zero-bridge access to Gemini Web with cookie rotation, slot routing, dynamic model discovery, and prompt-based tool calling.
@@ -306,7 +306,7 @@ Antigravity Pool is built into `pi-pulse`. For a new installation, sign in and s
 
 ```text
 /login antigravity-pool
-/model antigravity-pool/gemini-3.8-flash
+/model antigravity-pool/gemini-helium
 ```
 
 Startup does not migrate credentials. To keep a legacy OAuth login, close older Pi processes. In the profile you want to upgrade, run `/antigravity.migrate` once. The command moves the `antigravity` entry to `antigravity-pool` in the private `auth.json`. If both entries exist, the command reports the conflict and leaves both unchanged. Linked accounts stay intact. Do not run the command after logout unless you intend to restore the retained legacy login.

@@ -8,9 +8,6 @@ export function familyTemplate(
   if (/^gemini-.*-flash/i.test(publicId)) {
     return fallbackModels.find((model) => /^gemini-.*-flash/i.test(model.id));
   }
-  if (/^gemini-.*-pro/i.test(publicId)) {
-    return fallbackModels.find((model) => /^gemini-.*-pro/i.test(model.id));
-  }
   if (publicId.startsWith("claude-opus")) {
     return fallbackModels.find((model) => model.id.startsWith("claude-opus"));
   }

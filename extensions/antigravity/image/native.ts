@@ -5,16 +5,16 @@ import { safeError } from "../utils/security.js";
 
 export const ANTIGRAVITY_IMAGE_API = "antigravity-images";
 export const ANTIGRAVITY_IMAGE_MODELS = [
-  {
-    type: "image" as const,
-    id: DEFAULT_IMAGE_MODEL,
-    name: "Gemini 3.1 Flash Image (Antigravity)",
-    api: ANTIGRAVITY_IMAGE_API,
-    input: ["text", "image"] as ("text" | "image")[],
-    output: ["text", "image"] as ("text" | "image")[],
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-  },
-];
+  { id: DEFAULT_IMAGE_MODEL, name: "Gemini 3.1 Flash Image (Antigravity)" },
+  { id: "gemini-nano-banana-3", name: "Nano Banana 3 (Antigravity)" },
+].map((model) => ({
+  ...model,
+  type: "image" as const,
+  api: ANTIGRAVITY_IMAGE_API,
+  input: ["text", "image"] as ("text" | "image")[],
+  output: ["text", "image"] as ("text" | "image")[],
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+}));
 
 type ImageModelIdentity = { id: string; api: string; provider: string };
 

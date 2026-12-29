@@ -82,7 +82,7 @@ export function buildRequest(
   if (options.temperature !== undefined) generationConfig.temperature = options.temperature;
   const thinking = getThinkingConfig(runtimeModel, options.reasoning ?? "off");
   if (thinking) generationConfig.thinkingConfig = thinking;
-  const maxAllowed = getMaxOutputTokens(model.id, runtimeModel);
+  const maxAllowed = getMaxOutputTokens(runtimeModel);
   if (options.maxTokens !== undefined) {
     generationConfig.maxOutputTokens = Math.min(options.maxTokens, maxAllowed);
   } else {

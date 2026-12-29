@@ -26,7 +26,6 @@ import {
 import {
   getCurrentAntigravityRouting,
   getAntigravityRequestModelId,
-  getFallbackRuntimeModel,
 } from "../models/models.js";
 import { safeError } from "../utils/security.js";
 import type { AntigravityStreamOptions } from "../types/types.js";
@@ -91,10 +90,6 @@ export async function runAntigravityStream({ stream, model, context, opts }: Ant
     }
 
     const runtimeCandidates = [initialRuntimeModel];
-    const fallback = getFallbackRuntimeModel(initialRuntimeModel, effort);
-    if (fallback && fallback !== initialRuntimeModel) {
-      runtimeCandidates.push(fallback);
-    }
 
     let requestHeaders = antigravityHeaders(creds.token);
     const switchToNextAccount = async (): Promise<boolean> => {

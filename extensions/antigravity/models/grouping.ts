@@ -24,6 +24,7 @@ export type RuntimeGroup = {
   /** Catalog capability: true/false when advertised, undefined when omitted. */
   supportsThinking?: boolean;
   supportsImages?: boolean;
+  contextWindow?: number;
 };
 
 const RUNTIME_ALIASES: Record<string, { publicId: string; level: ThinkingLevel }> = {
@@ -48,7 +49,7 @@ export function isSelectableRuntimeModelId(id: string): boolean {
     return false;
   }
   if (/^(chat_|tab_)/i.test(id)) return false;
-  if (/image/i.test(id)) return false;
+  if (/image|nano-banana/i.test(id)) return false;
   if (/-disabled$/i.test(id)) return false;
   return true;
 }
@@ -70,6 +71,9 @@ export function buildAntigravityCatalog(
   for (const [runtimeId, info] of Object.entries(rawModels)) {
     if (!isSelectableRuntimeModelId(runtimeId)) continue;
     if (info?.isInternal || info?.disabled === true) continue;
+
+    // `<model>-tiered-<level>` duplicates `<model>-<level>`.
+    if (runtimeId.includes("-tiered-")) continue;
 
     const displayName = modelDisplayName(info);
     if (runtimeId.endsWith("-tiered")) {
@@ -101,7 +105,8 @@ export function buildAntigravityCatalog(
   for (const group of groups.values()) {
     const fallbackModel = fallback.models.find((model) => model.id === group.publicId);
     const fallbackRouting = fallback.routing[group.publicId];
-    if (fallbackModel && fallbackRouting) {
+    // Advertised variants win, so new levels and IDs work without a release.
+    if (fallbackModel && fallbackRouting && Object.keys(group.variants).length === 0) {
       models.push(fallbackModel);
       routing[group.publicId] = fallbackRouting;
       continue;
@@ -146,6 +151,7 @@ function absorbMetadata(
   else if (info?.supportsThinking === false && group.supportsThinking !== true) {
     group.supportsThinking = false;
   }
+  if (typeof info?.maxTokens === "number") group.contextWindow = info.maxTokens;
   if (info?.supportsImages === true) group.supportsImages = true;
   if (info?.supportsImages === false && group.supportsImages === undefined) {
     group.supportsImages = false;
@@ -175,7 +181,9 @@ function synthesizeModel(
   group: RuntimeGroup,
   fallbackModels: ProviderModelConfig[],
 ): { model: ProviderModelConfig; routing: AntigravityRouting } {
-  const template = familyTemplate(group.publicId, fallbackModels);
+  const template =
+    fallbackModels.find((model) => model.id === group.publicId) ??
+    familyTemplate(group.publicId, fallbackModels);
   const advertisedLevels = advertisedThinkingLevels(group);
   const routing = routingFromVariants(group.publicId, group.variants, group.unsuffixed);
   const supportsImages = group.supportsImages ?? template?.input.includes("image") ?? true;
@@ -191,7 +199,7 @@ function synthesizeModel(
       thinkingLevelMap: reasoning ? thinkingLevelMapFromLevels(advertisedLevels) : undefined,
       input: supportsImages ? ["text", "image"] : ["text"],
       cost: template?.cost ?? ZERO_COST,
-      contextWindow: template?.contextWindow ?? 128000,
+      contextWindow: group.contextWindow ?? template?.contextWindow ?? 128000,
       maxTokens: template?.maxTokens ?? 8192,
     },
     routing,
