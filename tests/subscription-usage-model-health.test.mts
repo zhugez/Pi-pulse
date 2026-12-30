@@ -6,7 +6,7 @@ import { flush, harness } from "./helpers/subscription-usage-harness.ts";
 
 test("manual model check renders inference result across model switches", async (t) => {
 	const h = harness(t);
-	h.ctx.model = { provider: "hms", id: "test" } as typeof h.ctx.model;
+	h.ctx.model = { provider: "museapi", id: "test" } as typeof h.ctx.model;
 	let succeed = true;
 	const stream = t.mock.fn((_model: unknown, context: unknown, options: { maxTokens: number }) => {
 		assert.equal(options.maxTokens, 64);
@@ -18,9 +18,9 @@ test("manual model check renders inference result across model switches", async 
 	await h.event("session_start");
 	assert.equal(stream.mock.callCount(), 0);
 	await h.commands.get("usage")!.handler("check", h.ctx);
-	assert.match(h.statuses.get("usage-model-health")!, /hms\/test ✓/);
+	assert.match(h.statuses.get("usage-model-health")!, /muse\/test ✓/);
 	await h.commands.get("usage")!.handler("", h.ctx);
-	assert.match(notify.mock.calls.at(-1)!.arguments[0], /hms\/test: OK/);
+	assert.match(notify.mock.calls.at(-1)!.arguments[0], /museapi\/test: OK/);
 	succeed = false;
 	await h.commands.get("usage")!.handler("check", h.ctx);
 	assert.match(h.statuses.get("usage-model-health")!, /test !/);
@@ -28,31 +28,31 @@ test("manual model check renders inference result across model switches", async 
 	assert.match(h.statuses.get("usage-model-health")!, /test !/);
 });
 
-test("automatic checks poll both providers without a command and survive model switches", async (t) => {
+test("automatic checks poll every health provider without a command and survive model switches", async (t) => {
 	const h = harness(t);
-	const models = [{ provider: "hms", id: "one" }, { provider: "xingchiapi", id: "two" }];
+	const models = [{ provider: "museapi", id: "one" }, { provider: "xingchiapi", id: "two" }, { provider: "meoai", id: "z-ai/glm-5.3-flash" }];
 	const stream = t.mock.fn(() => ({ result: async () => ({ stopReason: "stop", content: [{ type: "text", text: "OK" }] }) }));
-	h.ctx.modelRegistry = { getAll: () => [...models, models[0], { provider: "other", id: "skip" }], streamSimple: stream } as unknown as typeof h.ctx.modelRegistry;
+	h.ctx.modelRegistry = { getAll: () => [...models, models[0], { provider: "hms", id: "skip" }], streamSimple: stream } as unknown as typeof h.ctx.modelRegistry;
 	const notify = t.mock.method(h.ctx.ui, "notify");
 	await h.event("session_start");
-	assert.equal(stream.mock.callCount(), 2);
-	assert.match(h.statuses.get("usage-model-health")!, /hms\/one ✓.*xingchi\/two ✓/);
+	assert.equal(stream.mock.callCount(), 3);
+	assert.match(h.statuses.get("usage-model-health")!, /muse\/one ✓.*xingchi\/two ✓.*meoai\/GLM ✓/);
 	assert.equal(notify.mock.callCount(), 0);
 	await h.event("model_select");
-	assert.equal(stream.mock.callCount(), 2);
+	assert.equal(stream.mock.callCount(), 3);
 	t.mock.timers.tick(60_000);
 	await flush();
-	assert.equal(stream.mock.callCount(), 4);
+	assert.equal(stream.mock.callCount(), 6);
 	await h.commands.get("usage")!.handler("", h.ctx);
 	assert.match(notify.mock.calls.at(-1)!.arguments[0], /xingchiapi\/two: OK/);
 	await h.commands.get("usage")!.handler("toggle off", h.ctx);
 	t.mock.timers.tick(120_000);
 	await flush();
-	assert.equal(stream.mock.callCount(), 4);
+	assert.equal(stream.mock.callCount(), 6);
 	assert.equal(h.statuses.get("usage-model-health"), undefined);
 	await h.commands.get("usage")!.handler("toggle percent", h.ctx);
 	await flush();
-	assert.equal(stream.mock.callCount(), 6);
+	assert.equal(stream.mock.callCount(), 9);
 });
 
 test("health widget stays compact, reflows and clears on hide", async (t) => {
@@ -62,7 +62,7 @@ test("health widget stays compact, reflows and clears on hide", async (t) => {
 		if (key === "usage-model-health") widget = typeof factory === "function" ? factory({} as never, h.ctx.ui.theme) : undefined;
 	} });
 	h.ctx.modelRegistry = {
-		getAll: () => [{ provider: "hms", id: "deepseek-v4.1-flash-free" }, { provider: "xingchiapi", id: "gpt-6.1-sol" }],
+		getAll: () => [{ provider: "museapi", id: "muse-spark-1.3" }, { provider: "xingchiapi", id: "gpt-6.1-sol" }],
 		streamSimple: () => ({ result: async () => ({ stopReason: "stop", content: [{ type: "text", text: "OK" }] }) }),
 	} as unknown as typeof h.ctx.modelRegistry;
 	await h.event("session_start");
@@ -84,7 +84,7 @@ test("automatic checks time out, do not overlap, and stop on shutdown", async (t
 		signals.push(options.signal);
 		return { result: () => new Promise(() => {}) };
 	});
-	h.ctx.modelRegistry = { getAll: () => [{ provider: "hms", id: "one" }], streamSimple: stream } as unknown as typeof h.ctx.modelRegistry;
+	h.ctx.modelRegistry = { getAll: () => [{ provider: "museapi", id: "one" }], streamSimple: stream } as unknown as typeof h.ctx.modelRegistry;
 	await h.event("session_start");
 	await h.commands.get("usage")!.handler("check", h.ctx);
 	assert.equal(stream.mock.callCount(), 1);
@@ -111,7 +111,7 @@ test("off cancels queued models and an old sweep cannot overwrite a restored swe
 		signals.push(options.signal);
 		return { result: () => new Promise((resolve) => { finish.push(() => resolve({ stopReason: "stop", content: [{ type: "text", text: "OK" }] })); }) };
 	});
-	h.ctx.modelRegistry = { getAll: () => ["one", "two", "three"].map((id) => ({ provider: "hms", id })), streamSimple: stream } as unknown as typeof h.ctx.modelRegistry;
+	h.ctx.modelRegistry = { getAll: () => ["one", "two", "three"].map((id) => ({ provider: "museapi", id })), streamSimple: stream } as unknown as typeof h.ctx.modelRegistry;
 	await h.event("session_start");
 	assert.equal(stream.mock.callCount(), 2);
 	await h.commands.get("usage")!.handler("toggle off", h.ctx);

@@ -55,12 +55,12 @@ import { DEEPSEEK_PEAK_WINDOWS, isDeepSeekPeakDay, formatLocalTimeRange, formatD
 import type { DeepSeekPeakInfo } from "./subscription-usage/timing.ts";
 import { opencodeCfg, deepseekCfg, codexWindowKey, parseCodexUsage, codexCfg } from "./subscription-usage/providers-core.ts";
 import type { RateLimitWindowSnapshot, CodexUsageResponse } from "./subscription-usage/providers-core.ts";
-import { hmsCfg, xingchiapiCfg, codexPoolCfg, renderCodexPoolFooter, parseCodexLbUsage, codexLbUsageUrl, createCodexLbCfg } from "./subscription-usage/providers-proxy.ts";
+import { xingchiapiCfg, codexPoolCfg, renderCodexPoolFooter, parseCodexLbUsage, codexLbUsageUrl, createCodexLbCfg } from "./subscription-usage/providers-proxy.ts";
 import { antigravityCfg } from "./subscription-usage/antigravity-usage.ts";
 import { claudeCliCfg, usageProviderCfgs, resolveRefreshTargets, formatRefreshNotice } from "./subscription-usage/registry.ts";
 import { renderModelHealth, renderSessionTelemetry } from "./subscription-usage/telemetry.ts";
 import { freshState, nextDelay, safeModel, safeUi } from "./subscription-usage/session-state.ts";
-import { createModelHealth } from "./subscription-usage/model-health.ts";
+import { createModelHealth, HEALTH_PROVIDERS } from "./subscription-usage/model-health.ts";
 import { createTelemetryDock } from "./subscription-usage/telemetry-dock.ts";
 import { createDiskCacheWatcher } from "./subscription-usage/disk-cache-watcher.ts";
 import type { ModelHealth, SessionTelemetry } from "./subscription-usage/telemetry.ts";
@@ -68,7 +68,7 @@ export { renderModelHealth, renderSessionTelemetry };
 export type { SessionTelemetry };
 export { claudeCliCfg, usageProviderCfgs, resolveRefreshTargets, formatRefreshNotice };
 export { antigravityCfg };
-export { hmsCfg, xingchiapiCfg, codexPoolCfg, renderCodexPoolFooter, parseCodexLbUsage, codexLbUsageUrl, createCodexLbCfg };
+export { xingchiapiCfg, codexPoolCfg, renderCodexPoolFooter, parseCodexLbUsage, codexLbUsageUrl, createCodexLbCfg };
 export { opencodeCfg, deepseekCfg, codexWindowKey, parseCodexUsage, codexCfg };
 export type { RateLimitWindowSnapshot, CodexUsageResponse };
 export { DEEPSEEK_PEAK_WINDOWS, isDeepSeekPeakDay, formatLocalTimeRange, formatDeepSeekPeakWindows, getDeepSeekPeakInfo, usesDeepSeekPeakPricing, deepSeekPeakTag, earliestReset };
@@ -100,8 +100,8 @@ export default function (pi: ExtensionAPI) {
 	const { healthLines, clearHealth, startHealth } = modelHealth;
 	async function checkModel(ctx: UsageCmdCtx) {
 		const model = safeModel(ctx);
-		if (!model || !["hms", "xingchiapi"].includes(model.provider)) {
-			ctx.ui.notify("Model checks support the active HMS or xingchiapi model only.", "warning"); return;
+		if (!model || !HEALTH_PROVIDERS.includes(model.provider)) {
+			ctx.ui.notify(`Model checks support active ${HEALTH_PROVIDERS.join(", ")} models only.`, "warning"); return;
 		}
 		if (modelHealth.isChecking()) { ctx.ui.notify("Automatic model checks are running; see the live status.", "info"); return; }
 		await modelHealth.probeModels(ctx, [model]);
@@ -560,7 +560,7 @@ export default function (pi: ExtensionAPI) {
 				const subcommands = [
 					{ value: "toggle", label: "toggle", description: "Cycle usage style: bars → percent → off" },
 					{ value: "refresh", label: "refresh", description: "Force-refresh the active provider (or name one/all)" },
-					{ value: "check", label: "check", description: "Test active HMS/xingchiapi inference (may use credits)" },
+					{ value: "check", label: "check", description: "Test active meoai/museapi/xingchiapi inference (may use credits)" },
 					{ value: "help", label: "help", description: "Show usage help" },
 				];
 				const filtered = subcommands.filter((sub) =>
@@ -625,7 +625,7 @@ export default function (pi: ExtensionAPI) {
 						[
 							"Subscription usage commands:",
 							"• /usage — detailed usage for all providers",
-							"• /usage check — test active HMS/xingchiapi inference (may use credits)",
+							"• /usage check — test active meoai/museapi/xingchiapi inference (may use credits)",
 							"• /usage toggle [bars|percent|off] — cycle or set usage style",
 							"• /usage refresh [active|<provider>|all] — force-refresh usage (default: active)",
 						].join("\n"),

@@ -2,6 +2,9 @@ import type { StatusCtx, UsageMode } from "./core.ts";
 import { anySignal } from "./providers-core.ts";
 import type { ModelHealth } from "./telemetry.ts";
 
+/** Providers whose models get inference checks. Each check is a billable request. */
+export const HEALTH_PROVIDERS: readonly string[] = ["meoai", "museapi", "xingchiapi"];
+
 export type ModelHealthDeps = Readonly<{
 	health: Map<string, ModelHealth>;
 	getMode: () => UsageMode;
@@ -92,7 +95,7 @@ export function createModelHealth(deps: ModelHealthDeps) {
 	function startHealth(ctx: StatusCtx) {
 		if (deps.getMode() === "off" || checkAbort || healthTimer) return;
 		const all = ctx.modelRegistry?.getAll?.() ?? [];
-		const models = [...new Map(all.filter((model) => ["hms", "xingchiapi"].includes(model.provider))
+		const models = [...new Map(all.filter((model) => HEALTH_PROVIDERS.includes(model.provider))
 			.map((model) => [healthKey(model), model])).values()];
 		const keys = new Set(models.map(healthKey));
 		for (const key of health.keys()) if (!keys.has(key)) health.delete(key);

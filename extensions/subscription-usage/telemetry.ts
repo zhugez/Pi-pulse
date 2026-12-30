@@ -14,7 +14,13 @@ export function renderModelHealth(
 ): string[] {
 	if (width < 1 || (!health.size && !telemetry.compact && !telemetry.fast)) return [];
 	const aliases: Record<string, string> = {
-		"hms/deepseek-v4.1-flash-free": "Flash",
+		"meoai/deepseek/deepseek-v4.1-flash-1017": "Flash-1017",
+		"meoai/deepseek/deepseek-v4.1-flash-1017-jb": "Flash-1017-jb",
+		"meoai/deepseek/deepseek-v4.1-flash-1214": "Flash-1214",
+		"meoai/deepseek/deepseek-v4.1-flash-1214-jb": "Flash-1214-jb",
+		"meoai/z-ai/glm-5.3-flash": "GLM",
+		"meoai/z-ai/glm-5.3-flash-jb": "GLM-jb",
+		"museapi/muse-spark-1.3": "Spark",
 		"xingchiapi/gpt-6.1-sol": "Sol",
 		"xingchiapi/gpt-6-astra": "Astra",
 	};
@@ -32,7 +38,7 @@ export function renderModelHealth(
 		const color = result.ok === undefined ? "muted" : result.ok ? "success" : "warning";
 		const timing = result.ok === true && result.elapsed !== undefined
 			? theme.fg("muted", " " + (result.elapsed < 100 ? result.elapsed + "ms" : (result.elapsed / 1000).toFixed(1) + "s")) : "";
-		return theme.fg("muted", (provider === "xingchiapi" ? "xingchi" : provider) + "/") + paint(result.ok === false ? "peach" : provider === "hms" ? "sky" : provider === "xingchiapi" ? "lavender" : "text", result.ok === false ? "warning" : "accent", label) + " " + theme.fg(color, state) + timing;
+		return theme.fg("muted", (provider === "xingchiapi" ? "xingchi" : provider === "museapi" ? "muse" : provider) + "/") + paint(result.ok === false ? "peach" : provider === "meoai" || provider === "museapi" ? "sky" : provider === "xingchiapi" ? "lavender" : "text", result.ok === false ? "warning" : "accent", label) + " " + theme.fg(color, state) + timing;
 	});
 	const sections: [string, string[]][] = items.length ? [["health", items]] : [];
 	const session: string[] = [];

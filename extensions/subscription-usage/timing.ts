@@ -153,7 +153,6 @@ export function getDeepSeekPeakInfo(now = Date.now()): DeepSeekPeakInfo {
 
 /** True when the active provider/model bills on DeepSeek's peak-hour windows. */
 export function usesDeepSeekPeakPricing(providerId?: string, modelId?: string): boolean {
-	if (providerId === "hms") return false;
 	if (providerId === "deepseek") return true;
 	return Boolean(modelId && /deepseek/i.test(modelId));
 }

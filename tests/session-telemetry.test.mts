@@ -8,7 +8,7 @@ const plain = { fg: (_color: string, text: string) => text };
 const colored = { fg: (_color: string, text: string) => `[36m${text}[39m` };
 const compact = { tokens: 146_076, limit: 300_000, contextWindow: 1_000_000 };
 const health = new Map([
-  ['hms/deepseek-v4.1-flash-free', { ok: true, elapsed: 8805 }],
+  ['museapi/muse-spark-1.3', { ok: true, elapsed: 8805 }],
   ['xingchiapi/gpt-6.1-sol', { ok: true, elapsed: 23840 }],
   ['xingchiapi/gpt-6-astra', { ok: false, elapsed: 969 }],
 ]);
@@ -16,7 +16,7 @@ const health = new Map([
 test('dock separates model health and session controls with inline label/value groups', () => {
   const result = renderModelHealth(health, plain, 80, { compact, fast: 'off' });
   assert.deepEqual(result, [
-    'health   hms/Flash ✓ 8.8s   xingchi/Sol ✓ 23.8s   xingchi/Astra !',
+    'health   muse/Spark ✓ 8.8s   xingchi/Sol ✓ 23.8s   xingchi/Astra !',
     'session  compact in 153.9k (30%)   fast ○',
   ]);
   assert.deepEqual(renderModelHealth(health, plain, 120, { compact, fast: 'off' }), result);
@@ -32,16 +32,16 @@ test('dock separates model health and session controls with inline label/value g
 
 test('assembled account, health and session rows share a gutter at terminal widths', () => {
   const account = { windows: {}, balance: { currency: 'USD', total: 880.96 }, plan: 'xingchiapi · unrestricted · 871 requests today' };
-  const checks = new Map([['hms/deepseek-v4.1-flash-free', { ok: true, elapsed: 27700 }], ['xingchiapi/gpt-6.1-sol', { ok: true, elapsed: 7000 }]]);
+  const checks = new Map([['museapi/muse-spark-1.3', { ok: true, elapsed: 27700 }], ['xingchiapi/gpt-6.1-sol', { ok: true, elapsed: 7000 }]]);
   for (const width of [76, 120]) {
     const result = [xingchiapiCfg.render(account, plain), ...renderModelHealth(checks, plain, width, { compact: { ...compact, tokens: 155301 }, fast: 'off' })];
     assert.deepEqual(result, [
       'xingchi  $880.96 balance   871 req today   unrestricted',
-      'health   hms/Flash ✓ 27.7s   xingchi/Sol ✓ 7.0s',
+      'health   muse/Spark ✓ 27.7s   xingchi/Sol ✓ 7.0s',
       'session  compact in 144.7k (30%)   fast ○',
     ]);
     assert.ok(result.every((line) => visibleWidth(line) <= width));
-    assert.deepEqual([result[0]!.indexOf('$'), result[1]!.indexOf('hms/'), result[2]!.indexOf('compact')], [9, 9, 9]);
+    assert.deepEqual([result[0]!.indexOf('$'), result[1]!.indexOf('muse/'), result[2]!.indexOf('compact')], [9, 9, 9]);
     assert.doesNotMatch(result.join(''), /[│:]|[\uE000-\uF8FF]|[\u{F0000}-\u{FFFFD}]/u);
   }
 });
@@ -53,7 +53,7 @@ test('combined dock preserves all values without overflow from one to 120 column
       const lines = renderModelHealth(health, colored, width, state);
       assert.ok(lines.every((line) => visibleWidth(line) <= width), `overflow at width ${width}`);
       const text = lines.map(stripVTControlCharacters).join('').replaceAll(' ', '');
-      for (const label of ['health', 'hms/', 'Flash', 'xingchi/', 'Sol', 'Astra', 'session', 'compact', '(30%)', 'fast', '—']) assert.ok(text.includes(label), label);
+      for (const label of ['health', 'muse/', 'Spark', 'xingchi/', 'Sol', 'Astra', 'session', 'compact', '(30%)', 'fast', '—']) assert.ok(text.includes(label), label);
       if (tokens === null) assert.ok(text.includes('usagepending○'));
       if (tokens === 0) assert.ok(text.includes('in300k'));
       if (tokens === 299_999) assert.ok(text.includes('in2'));

@@ -7,7 +7,6 @@ import subscriptionUsage, {
 	codexCfg,
 	codexPoolCfg,
 	deepseekCfg,
-	hmsCfg,
 	xingchiapiCfg,
 	opencodeCfg,
 } from "../../extensions/subscription-usage.ts";
@@ -43,7 +42,6 @@ export function harness(t: TestContext, mode = "bars", codexLbProviders: string[
 		antigravity: t.mock.method(antigravityCfg, "fetchUsage", async () => ({ windows: { "gemini-5h": 8 } })),
 		"claude-cli": t.mock.method(claudeCliCfg, "fetchUsage", async () => ({ windows: { "5h": 10 } })),
 		deepseek: t.mock.method(deepseekCfg, "fetchUsage", async () => ({ windows: { "deepseek-5h": 3 } })),
-		hms: t.mock.method(hmsCfg, "fetchUsage", async () => ({ windows: { daily: 25 } })),
 		xingchiapi: t.mock.method(xingchiapiCfg, "fetchUsage", async () => ({ windows: {}, balance: { currency: "USD", total: 42 } })),
 	};
 	const events = new Map<string, (event: unknown, ctx: ExtensionContext) => unknown>();

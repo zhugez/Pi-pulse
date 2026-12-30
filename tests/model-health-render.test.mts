@@ -6,43 +6,43 @@ import { renderTelemetryDock } from "../extensions/subscription-usage/telemetry.
 
 const plain = { fg: (_color: string, text: string) => text };
 const health = new Map([
- ["hms/deepseek-v4.1-flash-free", { ok: true, elapsed: 8805 }],
+ ["museapi/muse-spark-1.3", { ok: true, elapsed: 8805 }],
  ["xingchiapi/gpt-6.1-sol", { ok: true, elapsed: 23840 }],
  ["xingchiapi/gpt-6-astra", { ok: false, elapsed: 969 }],
 ]);
 
 test("health row keeps qualified model values together in a shared gutter", () => {
  assert.deepEqual(renderModelHealth(health, plain, 80), [
-  "health   hms/Flash ✓ 8.8s   xingchi/Sol ✓ 23.8s   xingchi/Astra !",
+  "health   muse/Spark ✓ 8.8s   xingchi/Sol ✓ 23.8s   xingchi/Astra !",
  ]);
  assert.deepEqual(renderModelHealth(health, plain, 30), [
-  "health   hms/Flash ✓ 8.8s", "         xingchi/Sol ✓ 23.8s", "         xingchi/Astra !",
+  "health   muse/Spark ✓ 8.8s", "         xingchi/Sol ✓ 23.8s", "         xingchi/Astra !",
  ]);
  for (const width of [120, 80, 40, 30, 20, 1]) {
   const lines = renderModelHealth(health, plain, width);
   assert.ok(lines.every((line) => visibleWidth(line) <= width));
   const text = lines.join("").replaceAll(" ", "");
-  for (const label of ["hms/", "xingchi/", "Flash", "Sol", "Astra", "!"]) assert.ok(text.includes(label));
+  for (const label of ["muse/", "xingchi/", "Spark", "Sol", "Astra", "!"]) assert.ok(text.includes(label));
  }
- const narrow = renderModelHealth(new Map([["hms/deepseek-v4.1-flash-free", { ok: true, elapsed: 27700 }]]), plain, 25);
- assert.match(narrow[0]!, /health.*hms\/Flash/);
- assert.ok(narrow.join("").replaceAll(" ", "").includes("hms/Flash✓27.7s"));
+ const narrow = renderModelHealth(new Map([["museapi/muse-spark-1.3", { ok: true, elapsed: 27700 }]]), plain, 25);
+ assert.match(narrow[0]!, /health.*muse\/Spark/);
+ assert.ok(narrow.join("").replaceAll(" ", "").includes("muse/Spark✓27.7s"));
  assert.equal(renderModelHealth(health, plain, 80).length, 1);
  assert.ok(!renderModelHealth(health, plain, 80).join("").includes("○"));
 });
 
 test("health toolbar uses theme status colors and preserves pending and subsecond results", () => {
  const themed = { fg: (color: string, text: string) => `\x1b[${color === "success" ? "32" : "33"}m${text}\x1b[0m` };
- const states = new Map([["hms/pending", {}], ["xingchiapi/fast", { ok: true, elapsed: 8 }]]);
+ const states = new Map([["museapi/pending", {}], ["xingchiapi/fast", { ok: true, elapsed: 8 }]]);
  assert.match(renderModelHealth(states, plain, 120).join(""), /pending ○.*fast ✓ 8ms/);
  for (const width of [80, 20, 1]) assert.ok(renderModelHealth(states, themed, width).every((line) => visibleWidth(line) <= width));
  const colored = renderModelHealth(states, themed, 120).join("");
  assert.ok(colored.includes(themed.fg("success", "✓")));
- assert.ok(colored.includes(themed.fg("muted", "hms/")));
+ assert.ok(colored.includes(themed.fg("muted", "muse/")));
  assert.ok(colored.includes(themed.fg("muted", "xingchi/")));
  const grouped = renderModelHealth(health, themed, 120, { compact: { tokens: 0, limit: 30, contextWindow: 100 }, fast: "on" }).join("");
  assert.ok(grouped.includes("38;2;116;199;236mhealth "));
- assert.ok(grouped.includes("38;2;137;220;235mFlash"));
+ assert.ok(grouped.includes("38;2;137;220;235mSpark"));
  assert.ok(grouped.includes("38;2;180;190;254mSol"));
  assert.ok(grouped.includes("38;2;250;179;135mAstra"));
  assert.ok(grouped.includes("38;2;148;226;213msession"));
@@ -72,7 +72,7 @@ test("health toolbar preserves unknown IDs and disambiguates alias collisions", 
  const states = new Map([
   ["xingchiapi/gpt-6.1-sol", { ok: true }],
   ["xingchiapi/Sol", { ok: false }],
-  ["hms/long-unknown-model-id", {}],
+  ["museapi/long-unknown-model-id", {}],
  ]);
  for (const width of [120, 20, 1]) {
   const lines = renderModelHealth(states, plain, width);
@@ -88,7 +88,7 @@ test("telemetry dock boxes several rows, keeps one row on one line and never dro
  const boxed = renderTelemetryDock(health, theme, 80, session);
  assert.equal(boxed.length, 4);
  assert.match(boxed[0]!, /^╭─ ✿ telemetry ─+╮$/);
- assert.match(boxed[1]!, /^│ health   hms\/Flash ✓ 8\.8s .*│$/);
+ assert.match(boxed[1]!, /^│ health   muse\/Spark ✓ 8\.8s .*│$/);
  assert.match(boxed[2]!, /^│ session  compact in 153\.9k \(30%\)   fast ● +│$/);
  assert.match(boxed[3]!, /^╰─ ✿ ─+╯$/);
  assert.deepEqual(renderTelemetryDock(new Map(), theme, 80, session), ["✿ session  compact in 153.9k (30%)   fast ●"]);
@@ -98,6 +98,6 @@ test("telemetry dock boxes several rows, keeps one row on one line and never dro
   const lines = renderTelemetryDock(health, theme, width, session);
   assert.ok(lines.every((line) => visibleWidth(line) <= width), `overflow at width ${width}`);
   const text = lines.join("").replaceAll(/[ │]/g, "");
-  for (const value of ["hms/Flash✓8.8s", "xingchi/Sol✓23.8s", "xingchi/Astra!", "compactin153.9k(30%)", "fast●"]) assert.ok(text.includes(value), `${value} at ${width}`);
+  for (const value of ["muse/Spark✓8.8s", "xingchi/Sol✓23.8s", "xingchi/Astra!", "compactin153.9k(30%)", "fast●"]) assert.ok(text.includes(value), `${value} at ${width}`);
  }
 });

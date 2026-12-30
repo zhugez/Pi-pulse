@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import path from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { AccountStore, accountDisplayName } from "../codex-pool/store.ts";
@@ -7,75 +6,12 @@ import {
 	finiteNumber,
 	type UsageData,
 } from "./data.ts";
-import { MissingCredentialError, readStoredCredential } from "./core.ts";
+import { MissingCredentialError } from "./core.ts";
 import type { UsageStyle, ProviderCfg } from "./core.ts";
 import { ctp, isColorTheme } from "./labels.ts";
 import type { CtpColor } from "./labels.ts";
 import { joinParts, formatBalance } from "./bars.ts";
 import { fetchCodexUsage, anySignal, usageHttpError, codexCfg } from "./providers-core.ts";
-
-/** HMS exposes account quota on the non-billable model-list response. */
-export const hmsCfg: ProviderCfg = {
-	id: "hms",
-	sharedCache: false,
-	async fetchUsage(signal) {
-		let keys: string[] = [];
-		let fd: number | undefined;
-		try {
-			fd = fs.openSync(path.join(getAgentDir(), "hms-pool.json"), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("Cannot open private HMS pool");
-		}
-		if (fd !== undefined) {
-			try {
-				const stat = fs.fstatSync(fd);
-				if (!stat.isFile() || (stat.mode & 0o777) !== 0o600 ||
-					(process.getuid && stat.uid !== process.getuid())) throw new Error();
-				const config = JSON.parse(fs.readFileSync(fd, "utf8"));
-				if (config.baseUrl !== "https://100milionseek.top/v1" || !Array.isArray(config.keys) ||
-					!config.keys.length || config.keys.some((key: unknown) => typeof key !== "string" || !key.trim())) throw new Error();
-				keys = [...new Set<string>(config.keys)];
-			} catch { throw new Error("Invalid private HMS pool (requires owner-only 0600 file)"); }
-			finally { fs.closeSync(fd); }
-		} else {
-			const cred = readStoredCredential("hms");
-			const key = (cred?.type === "api_key" ? cred.key : undefined) || process.env.HMS_API_KEY?.trim();
-			if (!key) throw new MissingCredentialError("no API key (HMS_API_KEY or auth.json)");
-			keys = [key];
-		}
-		const quotas = await Promise.all(keys.map(async (key, index) => {
-			let res: Response;
-			try {
-				res = await fetch("https://100milionseek.top/v1/models", {
-					headers: { Authorization: `Bearer ${key}`, Accept: "application/json" },
-					redirect: "error",
-					signal: anySignal(signal, AbortSignal.timeout(10_000)),
-				});
-			} catch { throw new Error(`HMS key ${index + 1}: quota unavailable; pool total unknown`); }
-			await res.body?.cancel();
-			if (!res.ok) throw new Error(`HMS key ${index + 1}: HTTP ${res.status}; pool total unknown`);
-			const limit = Number(res.headers.get("x-quota-limit") ?? NaN);
-			const used = Number(res.headers.get("x-quota-used") ?? NaN);
-			const remaining = Number(res.headers.get("x-quota-remaining") ?? Math.max(0, limit - used));
-			const reset = Date.parse(res.headers.get("x-quota-reset") ?? "");
-			if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isSafeInteger(used) || used < 0 ||
-				!Number.isSafeInteger(remaining) || remaining < 0 || remaining > limit || !Number.isFinite(reset)) {
-				throw new Error("HMS returned invalid quota headers; pool total unknown");
-			}
-			return { limit, remaining, reset };
-		}));
-		const limit = quotas.reduce((sum, quota) => sum + quota.limit, 0);
-		const remaining = quotas.reduce((sum, quota) => sum + quota.remaining, 0);
-		return {
-			windows: { daily: (limit - remaining) / limit * 100 },
-			resets: { daily: Math.min(...quotas.map((quota) => quota.reset)) },
-			plan: `${remaining.toLocaleString("en-US")} / ${limit.toLocaleString("en-US")} tokens left · ${keys.length} key${keys.length === 1 ? "" : "s"} (UTC day)`,
-		};
-	},
-	render(data, theme, modelId, style) {
-		return joinParts([codexCfg.render(data, theme, modelId, style), theme.fg("dim", data.plan ?? "HMS")].filter(Boolean), theme);
-	},
-};
 
 export const xingchiapiCfg: ProviderCfg = {
 	id: "xingchiapi",

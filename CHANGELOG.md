@@ -12,6 +12,12 @@
 - BTW: the side panel shows its state, cache/cost and model badge in a boxed header and notes earlier lines when a thread is long.
 - Usage: the telemetry dock boxes multi-row health and session details while keeping the single-row compact form; the clean session footer is boxed too.
 - Advisor: settings lists and their submenus share the same boxed style as the model pickers.
+- Antigravity Pool: sign in from Pi with `/login` or `/antigravity.acp login`. Both now run `agy login`, which works when a Google session is already active, and show the sign-in link in Pi.
+- Usage: automatic model checks and `/usage check` now cover `meoai` and `museapi` models as well as `xingchiapi`. Each check sends a short request that can use credits.
+
+### Removed
+
+- Usage: HMS quota and model checks.
 
 ## [5.0.0] - 2026-12-30
 

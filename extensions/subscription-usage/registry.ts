@@ -9,7 +9,7 @@ import { MissingCredentialError, usageDiskCache } from "./core.ts";
 import type { UsageStyle, ProviderCfg, RefreshOutcome, RefreshResult } from "./core.ts";
 import { labeledWindow, joinParts } from "./bars.ts";
 import { usageHttpError, opencodeCfg, deepseekCfg, codexCfg } from "./providers-core.ts";
-import { hmsCfg, xingchiapiCfg, codexPoolCfg } from "./providers-proxy.ts";
+import { xingchiapiCfg, codexPoolCfg } from "./providers-proxy.ts";
 import { antigravityCfg } from "./antigravity-usage.ts";
 
 /** Claude Code CLI: rate limit windows (5h, 7d/weekly) captured from CLI execution. */
@@ -103,7 +103,6 @@ export const usageProviderCfgs: readonly ProviderCfg[] = [
 	antigravityCfg,
 	claudeCliCfg,
 	deepseekCfg,
-	hmsCfg,
 	xingchiapiCfg,
 ];
 
