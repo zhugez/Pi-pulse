@@ -1,15 +1,19 @@
-import { homedir } from "node:os";
 import { basename } from "node:path";
-import type { ExtensionContext, Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { visibleWidth, type Component, type KeybindingsManager, type TUI } from "@earendil-works/pi-tui";
 import {
-  sliceByColumn,
-  truncateToWidth,
-  visibleWidth,
-  wrapTextWithAnsi,
-  type Component,
-  type KeybindingsManager,
-  type TUI,
-} from "@earendil-works/pi-tui";
+  BOX_PADDING,
+  boxTitle,
+  CHARM,
+  ellipsize,
+  PATH_HEAD_SHARE,
+  PLAIN_THEME,
+  renderBox,
+  shortPath,
+  statusIcon,
+  wrapLimited,
+  type PanelTheme,
+} from "../../shared/ui/index.ts";
 import { redactSecrets } from "../utils/security.ts";
 import { cleanText } from "../utils/text.ts";
 import { isRecord } from "../utils/util.ts";
@@ -28,12 +32,6 @@ const MAX_VISIBLE_PLAN = 4;
 const MAX_WORKING_TITLE = 40;
 /** Row width for hosts that take plain widget lines and never report a terminal width. */
 const PLAIN_PANEL_WIDTH = 78;
-/** Share of an ellipsized path kept from its start; the rest keeps the file name visible. */
-const PATH_HEAD_SHARE = 1 / 3;
-
-type PanelTheme = Pick<Theme, "fg" | "bold">;
-const PLAIN_THEME: PanelTheme = { fg: (_color, text) => text, bold: (text) => text };
-
 type TrackedTool = {
   id: string;
   title: string;
@@ -54,23 +52,6 @@ type PanelSection = {
   rows: string[];
 };
 
-function statusIcon(status: string, theme: PanelTheme): [icon: string, color: ThemeColor] {
-  switch (status.toLowerCase()) {
-    case "completed":
-    case "done":
-      return ["✓", "success"];
-    case "failed":
-    case "error":
-    case "cancelled":
-      return ["✗", "error"];
-    case "in_progress":
-    case "running":
-      return [theme === PLAIN_THEME ? "●" : "✿", "accent"];
-    default:
-      return ["○", "dim"];
-  }
-}
-
 function isActive(tool: TrackedTool): boolean {
   return ["in_progress", "running", "pending"].includes(tool.status);
 }
@@ -80,34 +61,10 @@ function formatLocation(
   cwd: string | undefined,
 ): string | undefined {
   const first = locations?.[0];
-  let path = cleanText(first?.path, 1000);
-  if (!path) return undefined;
-  const home = homedir();
-  if (cwd && path.startsWith(`${cwd}/`)) path = path.slice(cwd.length + 1);
-  else if (path.startsWith(`${home}/`)) path = `~${path.slice(home.length)}`;
+  const cleaned = cleanText(first?.path, 1000);
+  if (!cleaned) return undefined;
+  const path = shortPath(cleaned, cwd);
   return first?.line !== undefined ? `${path}:${first.line}` : path;
-}
-
-/**
- * Fit plain text into `width` columns, keeping `headShare` of it from the start.
- * Unlike `truncateToWidth`, adds no ANSI resets, so callers can color the result or send it over RPC.
- */
-function ellipsize(text: string, width: number, headShare = 1): string {
-  const textWidth = visibleWidth(text);
-  if (textWidth <= width) return text;
-  if (width < 1) return "";
-  const head = Math.floor((width - 1) * headShare);
-  const tail = width - 1 - head;
-  return `${sliceByColumn(text, 0, head, true)}…${tail > 0 ? sliceByColumn(text, textWidth - tail, tail, true) : ""}`;
-}
-
-/** Wrap plain text to at most `maxLines`, saying how many lines are hidden. */
-function wrapLimited(text: string, width: number, maxLines: number): string[] {
-  const lines = wrapTextWithAnsi(text, Math.max(1, width));
-  if (lines.length <= maxLines) return lines;
-  const note = `… +${lines.length - maxLines} lines`;
-  const last = sliceByColumn(lines[maxLines - 1] ?? "", 0, Math.max(0, width - note.length), true);
-  return [...lines.slice(0, maxLines - 1), last.trimEnd() + note];
 }
 
 function renderToolRow(tool: TrackedTool, width: number, theme: PanelTheme): string {
@@ -138,7 +95,7 @@ function panelSections(
     sections.push({
       title: "Antigravity ACP plan",
       stats: `${done}/${plan.length} done`,
-      charm: "♡",
+      charm: CHARM.heart,
       rows: plan.slice(0, MAX_VISIBLE_PLAN).map((entry) => {
         const [icon, color] = statusIcon(entry.status, theme);
         return `${theme.fg(color, icon)} ${ellipsize(entry.content, width - 2)}`;
@@ -152,7 +109,7 @@ function panelSections(
     sections.push({
       title: "Antigravity ACP",
       stats: active > 0 ? `${count} · ${active} running` : count,
-      charm: "✧",
+      charm: CHARM.sparkle,
       rows: tools.slice(-MAX_VISIBLE_TOOLS).map((tool) => renderToolRow(tool, width, theme)),
     });
   }
@@ -169,49 +126,17 @@ function renderPlainPanel(
   ]);
 }
 
-/** Columns a box takes from each content row: a border and a space on both sides. */
-const BOX_PADDING = 4;
-
-function boxTitle(charm: string, title: string, theme: PanelTheme): string {
-  return `${theme.fg("borderAccent", charm)} ${theme.fg("accent", theme.bold(title))}`;
-}
-
-/** Horizontal box border with a label set into it, e.g. `╭─ label ────╮`. */
-function boxEdge(
-  [left, right]: readonly [string, string],
-  label: string,
-  width: number,
-  theme: PanelTheme,
-  color: ThemeColor,
-): string {
-  const shown = truncateToWidth(label, width - 6, "…");
-  const fill = "─".repeat(Math.max(0, width - 5 - visibleWidth(shown)));
-  const line = `${theme.fg(color, `${left}─`)} ${shown} ${theme.fg(color, fill + right)}`;
-  return truncateToWidth(line, width, "");
-}
-
-function boxRow(row: string, width: number, theme: PanelTheme, color: ThemeColor): string {
-  const side = theme.fg(color, "│");
-  const content = truncateToWidth(row, width - BOX_PADDING, "…", true);
-  return truncateToWidth(`${side} ${content} ${side}`, width, "");
-}
-
 function renderBoxedPanel(
   plan: readonly TrackedPlanEntry[],
   tools: readonly TrackedTool[],
   width: number,
   theme: PanelTheme,
 ): string[] {
-  const color = "borderMuted";
-  const lines = panelSections(plan, tools, width - BOX_PADDING, theme).flatMap((section, index) => {
-    const label =
-      boxTitle(section.charm, section.title, theme) + theme.fg("dim", ` · ${section.stats}`);
-    return [
-      boxEdge(index === 0 ? ["╭", "╮"] : ["├", "┤"], label, width, theme, color),
-      ...section.rows.map((row) => boxRow(row, width, theme, color)),
-    ];
-  });
-  return [...lines, boxEdge(["╰", "╯"], theme.fg("borderAccent", "✿"), width, theme, color)];
+  const sections = panelSections(plan, tools, width - BOX_PADDING, theme).map((section) => ({
+    label: boxTitle(section.charm, section.title, theme) + theme.fg("dim", ` · ${section.stats}`),
+    rows: section.rows,
+  }));
+  return renderBox(sections, theme.fg("borderAccent", CHARM.flower), width, theme, "borderMuted");
 }
 
 type PermissionPrompt = {
@@ -237,7 +162,6 @@ class PermissionDialog implements Component {
   render(width: number): string[] {
     const { theme, prompt } = this;
     const inner = width - BOX_PADDING;
-    const color = "borderAccent";
     const key = (id: Parameters<KeybindingsManager["getKeys"]>[0]) =>
       this.keybindings.getKeys(id)[0] ?? "unbound";
     const body = wrapLimited(prompt.title, inner, 2);
@@ -253,11 +177,8 @@ class PermissionDialog implements Component {
       body.push(index === this.selected ? theme.fg("accent", `→ ${label}`) : `  ${label}`);
     });
     const hint = `${key("tui.select.up")}/${key("tui.select.down")} move · ${key("tui.select.confirm")} select · ${key("tui.select.cancel")} cancel`;
-    return [
-      boxEdge(["╭", "╮"], boxTitle("♡", "Antigravity ACP permission", theme), width, theme, color),
-      ...body.map((row) => boxRow(row, width, theme, color)),
-      boxEdge(["╰", "╯"], theme.fg("dim", hint), width, theme, color),
-    ];
+    const label = boxTitle(CHARM.heart, "Antigravity ACP permission", theme);
+    return renderBox([{ label, rows: body }], theme.fg("dim", hint), width, theme, "borderAccent");
   }
 
   handleInput(data: string): void {

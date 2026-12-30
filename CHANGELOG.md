@@ -6,6 +6,8 @@
 
 - Antigravity Pool: the live `agy` tool and plan panel keeps each entry on one line at any terminal width, with colored status icons and long paths shortened around the file name. It sits in a rounded box with small flower, heart and sparkle accents in your theme's colors.
 - Antigravity Pool: permission requests from `agy` open in a compact dialog with the same cute styling. Long commands show two lines and say how many more are hidden.
+- Todo: the task panel sits in the same rounded box, with a flower while work is open and a heart when all of it is done. The bottom border shows how many tasks are hidden, or the key that expands a collapsed panel.
+- Advisor: the model pickers and the Ask Advisor dialog use the same box, with key hints in the bottom border. The pickers always show your position in the list, and long model names keep their endings. In Ask Advisor, an arrow marks the selected button.
 
 ## [5.0.0] - 2026-12-30
 

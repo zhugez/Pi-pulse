@@ -61,7 +61,6 @@ export interface ManualAdvisorDialogView {
   gitContext: GitContextLevel;
   gitIndex: number;
   gitLevels: GitContextLevel[];
-  horizontalPadding: number;
   renderWidth: number;
   theme: Theme;
 }

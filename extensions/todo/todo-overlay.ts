@@ -3,9 +3,9 @@
  *
  * Lifecycle controller for Pi's `setWidget` contract: factory-form
  * registration in widgetContainerAbove, register-once + requestRender()
- * refresh, configurable collapse-not-scroll (default 12 content rows via
- * getMaxWidgetLines(); plus a trailing spacer row so the widget renders up
- * to 13 lines), Pi tool-output expansion awareness, auto-hide when empty.
+ * refresh, configurable collapse-not-scroll (default 12 box rows, borders
+ * included, via getMaxWidgetLines(); plus a trailing spacer row so the widget
+ * renders up to 13 lines), Pi tool-output expansion awareness, auto-hide when empty.
  *
  * Reads live state via `getRenderState()` (the ctx-less foreground slot) at render
  * time — NEVER `replayFromBranch` from `tool_execution_end` (branch is stale;
@@ -13,7 +13,8 @@
  */
 
 import type { ExtensionUIContext, Theme } from "@earendil-works/pi-coding-agent";
-import { type TUI, truncateToWidth } from "@earendil-works/pi-tui";
+import type { TUI } from "@earendil-works/pi-tui";
+import { boxTitle, CHARM, renderBox } from "../shared/ui/index.ts";
 import { COLLAPSE_KEY_OFF, getMaxWidgetLines, resolveCollapseKey } from "./config.ts";
 import { formatStatusLabel, t } from "./state/i18n-bridge.ts";
 import { selectHasActive, selectOverlayLayout, selectShowTaskIds, selectTodoCounts } from "./state/selectors.ts";
@@ -141,7 +142,6 @@ export class TodoOverlay {
 		if (overlayTasks.length === 0) return [];
 
 		const overlayState = { tasks: overlayTasks, nextId: snapshot.nextId };
-		const truncate = (line: string): string => truncateToWidth(line, width, "…");
 		const counts = selectTodoCounts(overlayState);
 		const hasActive = selectHasActive(overlayState);
 		const showIds = selectShowTaskIds(overlayState);
@@ -149,10 +149,17 @@ export class TodoOverlay {
 		const headingColor = hasActive ? "accent" : "dim";
 		const headingIcon = hasActive ? "" : "";
 		const headingText = `${t("overlay.heading", OVERLAY_HEADING)} (${counts.completed}/${counts.total})`;
-		const heading = truncate(`${theme.fg(headingColor, headingIcon)} ${theme.fg(headingColor, headingText)}`);
+		const charm = hasActive ? CHARM.flower : CHARM.heart;
+		const label = boxTitle(charm, `${headingIcon} ${headingText}`, theme, headingColor);
+		const box = (rows: string[], footer: string): string[] => [
+			...renderBox([{ label, rows }], footer, width, theme, "borderMuted"),
+			// Pi adds a spacer above the widget but none below, which would leave
+			// the bottom border glued to the input box.
+			"",
+		];
 
-		// Collapsed view: just the heading + a dim "└─" expand hint, then the
-		// trailing spacer. Short-circuit before the budget math and the completed-
+		// Collapsed view: just the box borders, with the expand hint in the bottom
+		// one, then the trailing spacer. Short-circuit before the budget math and the completed-
 		// display tracking — nothing is shown to track, and skipping the tracking
 		// when nothing is rendered is correctness, not optimization. The hint splices
 		// the resolved key into the {key} placeholder (per-render, like the row
@@ -166,20 +173,17 @@ export class TodoOverlay {
 				key === COLLAPSE_KEY_OFF
 					? t("overlay.collapsed", OVERLAY_COLLAPSED)
 					: t("overlay.expandHint", OVERLAY_EXPAND_HINT).replace("{key}", key);
-			return this.withTrailingSpacer([heading, truncate(`${theme.fg("dim", "└─")} ${theme.fg("dim", hint)}`)]);
+			return box([], theme.fg("dim", hint));
 		}
 
-		const lines: string[] = [heading];
-		// Budget for content rows (heading + tasks/summary). The rendered widget is
-		// one line taller — withTrailingSpacer() appends a blank row below the panel.
+		// Budget for task rows: getMaxWidgetLines() minus the two borders. The rendered
+		// widget is one line taller because box() appends the trailing spacer.
 		// Pi's global tool-output expansion mode is read on every render so its
 		// expand/collapse shortcut also expands this live widget. Optional chaining
 		// preserves compatibility with hosts predating getToolsExpanded().
-		const bodyBudget = this.uiCtx?.getToolsExpanded?.() === true ? overlayTasks.length : getMaxWidgetLines() - 1;
+		const bodyBudget = this.uiCtx?.getToolsExpanded?.() === true ? overlayTasks.length : getMaxWidgetLines() - 2;
 		const layout = selectOverlayLayout(overlayState, bodyBudget);
-		for (const task of layout.visible) {
-			lines.push(truncate(`${theme.fg("dim", "├─")} ${formatOverlayTaskLine(task, theme, showIds)}`));
-		}
+		const rows = layout.visible.map((task) => formatOverlayTaskLine(task, theme, showIds));
 
 		const newlyDisplayedCompletedTaskIds = overlayTasks
 			.filter(
@@ -194,9 +198,7 @@ export class TodoOverlay {
 		}
 
 		if (layout.hiddenCompleted === 0 && layout.truncatedTail === 0) {
-			const last = lines.length - 1;
-			lines[last] = lines[last].replace("├─", "└─");
-			return this.withTrailingSpacer(lines);
+			return box(rows, theme.fg("borderAccent", charm));
 		}
 
 		const totalHidden = layout.hiddenCompleted + layout.truncatedTail;
@@ -206,21 +208,7 @@ export class TodoOverlay {
 		const more = t("overlay.more", OVERLAY_MORE);
 		const summary =
 			overflowParts.length > 0 ? `+${totalHidden} ${more} (${overflowParts.join(", ")})` : `+${totalHidden} ${more}`;
-		lines.push(truncate(`${theme.fg("dim", "└─")} ${theme.fg("dim", summary)}`));
-		return this.withTrailingSpacer(lines);
-	}
-
-	/**
-	 * Append a trailing blank line so the overlay isn't flush against the
-	 * editor box. Pi's host adds a leading spacer above the widget but none
-	 * below, which leaves the last "└─" row (or the "+N more" summary) glued
-	 * to the input box. The empty string gives the "Todos" panel a little
-	 * breathing room.
-	 */
-	private withTrailingSpacer(lines: string[]): string[] {
-		if (lines.length === 0) return lines;
-		lines.push("");
-		return lines;
+		return box(rows, theme.fg("dim", summary));
 	}
 
 	dispose(): void {

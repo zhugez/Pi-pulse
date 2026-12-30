@@ -6,6 +6,7 @@ import type {
   KeyId,
 } from "@earendil-works/pi-tui";
 
+import { BOX_PADDING } from "../../../shared/ui/index.ts";
 import type { GitContextLevel } from "../git.ts";
 import { renderManualAdvisorDialog } from "./manual-dialog-render.ts";
 import {
@@ -103,18 +104,15 @@ export class ManualAdvisorDialog implements Component, Focusable {
 
   render(width: number): string[] {
     const renderWidth = Math.max(1, Math.floor(width));
-    const innerWidth = Math.max(0, renderWidth - 2);
-    const horizontalPadding = renderWidth >= 4 ? 1 : 0;
-    const contentWidth = Math.max(0, innerWidth - horizontalPadding * 2);
 
     return renderManualAdvisorDialog({
       actionIndex: this.actionIndex,
-      editorLines: this.editor.render(Math.max(1, contentWidth)),
+      // Editor word-wrap recurses on a grapheme wider than the width (e.g. CJK at 1 col).
+      editorLines: this.editor.render(Math.max(4, renderWidth - BOX_PADDING)),
       focusTarget: this.focusTarget,
       gitContext: this.options.gitContext,
       gitIndex: this.gitIndex,
       gitLevels: this.gitLevels,
-      horizontalPadding,
       renderWidth,
       theme: this.options.theme,
     });
