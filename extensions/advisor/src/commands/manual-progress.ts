@@ -1,6 +1,6 @@
 import { getMarkdownTheme } from "@earendil-works/pi-coding-agent";
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { Markdown, Text } from "@earendil-works/pi-tui";
+import { Markdown, Text, truncateToWidth } from "@earendil-works/pi-tui";
 import type { Component } from "@earendil-works/pi-tui";
 
 import {
@@ -32,10 +32,16 @@ export class ManualAdvisorProgressComponent implements Component {
   }
 
   render(width: number): readonly string[] {
+    return this.card()
+      .render(width)
+      .map((line) => truncateToWidth(line, width, ""));
+  }
+
+  private card() {
     const box = renderAdvisorCallBox(this.question, this.theme);
 
     if (this.state.phase === "complete" || this.state.phase === "cancelled") {
-      return box.render(width);
+      return box;
     }
 
     const { scout } = this.state;
@@ -46,11 +52,11 @@ export class ManualAdvisorProgressComponent implements Component {
     if (scoutActive) {
       renderScoutDetails(box, scout, this.expanded, this.theme);
 
-      return box.render(width);
+      return box;
     }
 
     if (scout?.status === "cancelled") {
-      return box.render(width);
+      return box;
     }
 
     if (this.state.phase === "error") {
@@ -62,7 +68,7 @@ export class ManualAdvisorProgressComponent implements Component {
         )
       );
 
-      return box.render(width);
+      return box;
     }
 
     const frame =
@@ -101,7 +107,7 @@ export class ManualAdvisorProgressComponent implements Component {
       );
     }
 
-    return box.render(width);
+    return box;
   }
 
   readonly invalidate = noop;

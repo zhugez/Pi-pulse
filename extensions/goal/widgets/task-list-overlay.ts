@@ -1,6 +1,7 @@
-import { matchesKey, visibleWidth } from "@earendil-works/pi-tui";
-import { truncateToWidth, wrapTextWithAnsi } from "./text-cache.ts";
-import { borderedLine, dialogInnerWidth, horizontalRule } from "./dialog-scaffold.ts";
+import { matchesKey } from "@earendil-works/pi-tui";
+import { BOX_PADDING, boxHints, boxTitle, CHARM, renderBox } from "../../shared/ui/index.ts";
+import { progressBar } from "./goal-dashboard-renderer/box-chrome.ts";
+import { wrapTextWithAnsi } from "./text-cache.ts";
 import type { Component, TUI } from "@earendil-works/pi-tui";
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { displayObjectiveTitle, statusLabel } from "../goal-core.ts";
@@ -12,10 +13,13 @@ import { countAllTasks, countTaskSubtree } from "../goal-task-count.ts";
 
 type LineEntry =
 	| { type: "separator" }
-	| { type: "goal-header"; icon: string; title: string; status: string }
-	| { type: "task-summary"; text: string }
-	| { type: "task"; goalId: string; taskId: string; status: "pending" | "complete" | "skipped"; prefix: string; title: string }
+	| { type: "goal-header"; icon: string; title: string }
+	| { type: "task-summary"; status: string; total: number; complete: number; skipped: number }
+	| { type: "task"; goalId: string; taskId: string; status: GoalTask["status"]; branch: string; title: string }
 	| { type: "empty-message"; text: string };
+
+const MAX_BOX_WIDTH = 90;
+const PAUSED_ICON = "\uf04c";
 
 // ── Public API ───────────────────────────────────────────────────────
 
@@ -35,11 +39,7 @@ export async function showTaskListOverlay(
 	await ctx.ui.custom<void>(
 		(tui: TUI, theme: Theme, _keybindings: unknown, done: () => void): Component => {
 			// ── Theme helpers ─────────────────────────────────────────────
-			const accent = (s: string) => theme.fg("accent", s);
 			const dim = (s: string) => theme.fg("dim", s);
-			const success = (s: string) => theme.fg("success", s);
-			const muted = (s: string) => theme.fg("muted", s);
-			const bold = (s: string) => theme.bold(s);
 
 			// ── State ─────────────────────────────────────────────────────
 			let showAllGoals = false;
@@ -75,17 +75,16 @@ export async function showTaskListOverlay(
 					}
 
 					// Goal header
-					const icon = goal.status === "paused" ? ""
+					const icon = goal.status === "paused" ? PAUSED_ICON
 						: goal.sisyphus ? "" : "";
 					const title = displayObjectiveTitle(goal.objective);
 					const label = statusLabel(goal);
-					entries.push({ type: "goal-header", icon, title, status: label });
+					entries.push({ type: "goal-header", icon, title });
 
 					// Task summary & task list
 					if (goal.taskList && goal.taskList.tasks.length > 0) {
 						const { total, complete, skipped } = countTaskSubtree(goal.taskList.tasks);
-						const summary = `${complete}/${total} done${skipped > 0 ? ` (${skipped} skipped)` : ""}`;
-						entries.push({ type: "task-summary", text: summary });
+						entries.push({ type: "task-summary", status: label, total, complete, skipped });
 
 						const tasks = goal.taskList.tasks;
 						for (let i = 0; i < tasks.length; i++) {
@@ -93,7 +92,7 @@ export async function showTaskListOverlay(
 							collectTaskEntries(tasks[i]!, 1, isLast, entries, goal.id);
 						}
 					} else {
-						entries.push({ type: "empty-message", text: "(no tasks)" });
+						entries.push({ type: "empty-message", text: `${label} · no tasks` });
 					}
 
 					totalOpenGoals++;
@@ -109,76 +108,35 @@ export async function showTaskListOverlay(
 
 			// ── Render helpers ────────────────────────────────────────────
 
-			/** Render a single line entry into styled wrapped lines */
-			function renderEntry(entry: LineEntry, innerWidth: number): string[] {
+			/** Render a single line entry into styled wrapped rows */
+			function renderEntry(entry: LineEntry, rowWidth: number, selected: boolean): string[] {
 				switch (entry.type) {
 					case "separator":
-						return [dim("·")];
+						return [""];
 
 					case "goal-header": {
-						const icon = entry.icon === "" ? muted("") : accent(entry.icon);
-						const status = dim(entry.status);
-						const prefix = `${icon}  ${bold("")}`; // placeholder, we'll build below
-						const rawPrefix = `${entry.icon}  `; // raw width: icon + 2 spaces
-						const prefixWidth = visibleWidth(rawPrefix);
-						const available = innerWidth - prefixWidth;
-						const wrappedTitle = wrapTextWithAnsi(bold(entry.title), Math.max(1, available));
-						const lines: string[] = [];
-						wrappedTitle.forEach((segment, i) => {
-							if (i === 0) {
-								lines.push(`${icon}  ${segment}  ${status}`);
-							} else {
-								lines.push(`   ${" ".repeat(rawPrefix.length - 3)}${segment}`);
-							}
-						});
-						// If title alone fits, status needs to be on same line
-						// But we already handle it above for i=0. The status might overflow.
-						// If status doesn't fit on first line after title, put it on its own line
-						const firstLine = lines[0]!;
-						const allOnFirst = `${icon}  ${entry.title}  ${entry.status}`;
-						if (visibleWidth(firstLine) > innerWidth) {
-							// Status overflowed — put status on a separate dim line
-							lines[0] = `${icon}  ${wrappedTitle[0]}`;
-							if (wrappedTitle.length === 1) {
-								lines.push(`   ${dim(entry.status)}`);
-							} else {
-								// insert status after last wrapped title segment
-								const lastLine = wrappedTitle[wrappedTitle.length - 1];
-								lines[lines.length - 1] = `   ${" ".repeat(rawPrefix.length - 3)}${lastLine}`;
-								lines.push(`   ${dim(entry.status)}`);
-							}
-						}
-						// Re-truncate any over-long lines just in case
-						return lines.map((l) => visibleWidth(l) > innerWidth ? truncateToWidth(l, innerWidth, "…") : l);
+						const icon = theme.fg(entry.icon === PAUSED_ICON ? "muted" : "accent", entry.icon);
+						return wrapTextWithAnsi(theme.bold(entry.title), Math.max(1, rowWidth - 2))
+							.map((segment, i) => `${i === 0 ? icon : " "} ${segment}`);
 					}
 
 					case "task-summary": {
-						const content = dim(entry.text);
-						return [visibleWidth(content) > innerWidth ? truncateToWidth(content, innerWidth, "…") : content];
+						const { status, complete, total, skipped } = entry;
+						const bar = progressBar(theme, (complete / total) * 100, 10);
+						return [`${bar} ${dim(`${complete}/${total} done${skipped > 0 ? ` (${skipped} skipped)` : ""} · ${status}`)}`];
 					}
 
 					case "task": {
-						const prefixWidth = visibleWidth(entry.prefix);
-						const available = innerWidth - prefixWidth;
-						const wrappedTitle = wrapTextWithAnsi(entry.title, Math.max(1, available));
-						const lines: string[] = [];
-						wrappedTitle.forEach((segment, i) => {
-							if (i === 0) {
-								lines.push(`${dim(entry.prefix)} ${segment}`);
-							} else {
-								lines.push(`${" ".repeat(prefixWidth + 1)}${segment}`);
-							}
+						const [icon, color] = STATUS_ICONS[entry.status] ?? STATUS_ICONS.pending;
+						const indent = entry.branch.length + 3;
+						return wrapTextWithAnsi(entry.title, Math.max(1, rowWidth - indent)).map((segment, i) => {
+							const title = selected ? theme.fg("accent", segment) : segment;
+							return i === 0 ? `${dim(entry.branch)} ${theme.fg(color, icon)} ${title}` : " ".repeat(indent) + title;
 						});
-						return lines.map((l) => visibleWidth(l) > innerWidth ? truncateToWidth(l, innerWidth, "…") : l);
 					}
 
-					case "empty-message": {
-						const content = dim(entry.text);
-						return [visibleWidth(content) > innerWidth ? truncateToWidth(content, innerWidth, "…") : content];
-					}
-
-					default:
-						return [];
+					case "empty-message":
+						return [dim(entry.text)];
 				}
 			}
 
@@ -208,82 +166,37 @@ export async function showTaskListOverlay(
 				render(width: number): string[] {
 					lastRenderWidth = width;
 
-					const termWidth = Math.min(width, 100);
-					const innerWidth = dialogInnerWidth(termWidth, 90);
-					const p = "  ";
-
-					const line = (content: string): string => borderedLine(accent, innerWidth, content);
-
-					// ── Render all entries into flat text lines ────────────
-					const renderedLines: string[] = [];
-					for (const entry of entries) {
-						const wrapped = renderEntry(entry, innerWidth);
-						renderedLines.push(...wrapped);
-					}
+					const boxWidth = Math.min(width, MAX_BOX_WIDTH);
+					const renderedLines = entries.flatMap((entry, i) =>
+						renderEntry(entry, boxWidth - BOX_PADDING, opts.onToggleTask !== undefined && i === cursorEntryIndex));
 					renderedLineCount = renderedLines.length;
 
-					const horiz = horizontalRule(innerWidth);
-					const out: string[] = [];
+					const visibleHeight = computeVisibleHeight(boxWidth - 2);
+					const maxOffset = Math.max(0, renderedLineCount - visibleHeight);
+					if (scrollOffset > maxOffset) scrollOffset = maxOffset;
+					const end = Math.min(scrollOffset + visibleHeight, renderedLineCount);
 
-					out.push(accent(`┌${horiz}┐`));
+					const rows = renderedLines.slice(scrollOffset, end);
+					if (scrollOffset > 0) rows.unshift(dim(`\uf0d8 ${scrollOffset} more lines`));
+					if (end < renderedLineCount) rows.push(dim(`\uf0d7 ${renderedLineCount - end} more lines`));
+					if (cursorMessage) rows.push(theme.fg("warning", cursorMessage));
 
-					// Header
 					const viewLabel = showAllGoals
 						? `${totalOpenGoals} ${totalOpenGoals === 1 ? "goal" : "goals"}`
 						: "current goal";
 					const taskWord = totalTaskCount === 1 ? "task" : "tasks";
-					const h = bold(` Tasks (${viewLabel}, ${totalTaskCount} ${taskWord})`);
-					out.push(line(p + h));
-					out.push(accent(`├${horiz}┤`));
-
-					// Content with scrolling
-					const visibleHeight = computeVisibleHeight(innerWidth);
-					const maxOffset = Math.max(0, renderedLineCount - visibleHeight);
-					if (scrollOffset > maxOffset) scrollOffset = maxOffset;
-
-					const canScrollUp = scrollOffset > 0;
-					const canScrollDown = scrollOffset < maxOffset;
-
-					if (canScrollUp) {
-						out.push(line(p + dim(`  ${scrollOffset}/${renderedLineCount} lines`)));
-					}
-
-					const end = Math.min(scrollOffset + visibleHeight, renderedLineCount);
-					for (let i = scrollOffset; i < end; i++) {
-						const raw = renderedLines[i]!;
-						// Each rendered line from renderEntry already wraps/truncates,
-						// but double-check for safety
-						const safe = visibleWidth(raw) > innerWidth
-							? truncateToWidth(raw, innerWidth, "…")
-							: raw;
-						out.push(line(p + safe));
-					}
-
-					if (canScrollDown) {
-						out.push(line(p + dim(`  ${renderedLineCount - end} more lines`)));
-					}
-
-					if (renderedLineCount === 0) {
-						out.push(line(p + dim("No tasks to display.")));
-					}
-
-					out.push(accent(`├${horiz}┤`));
-					const toggleHint = showAllGoals ? "show current" : "show all";
-					const interactive = opts.onToggleTask ? "  ·  Enter toggle task" : "";
-					const footer = dim(`↑↓/jk scroll  ·  'a' to ${toggleHint}  ·  Esc close${interactive}`);
-					out.push(line(p + footer));
-					if (cursorMessage) {
-						out.push(line(p + theme.fg("warning", cursorMessage)));
-					}
-					out.push(accent(`└${horiz}┘`));
-
-					return out;
+					const hints = [
+						"↑↓/jk scroll",
+						...(opts.onToggleTask ? ["enter toggle task"] : []),
+						`a ${showAllGoals ? "show current" : "show all"}`,
+						"esc close",
+					];
+					const label = boxTitle(CHARM.heart, "Tasks", theme) + dim(` · ${viewLabel} · ${totalTaskCount} ${taskWord}`);
+					return renderBox([{ label, rows }], dim(boxHints(hints, boxWidth)), boxWidth, theme, "borderAccent");
 				},
 
 				handleInput(data: string): void {
-					const tw = Math.min(lastRenderWidth, 100);
-					const innerW = Math.min(tw, 90) - 2;
-					const visibleH = computeVisibleHeight(innerW);
+					const visibleH = computeVisibleHeight(Math.min(lastRenderWidth, MAX_BOX_WIDTH) - 2);
 					const maxO = Math.max(0, renderedLineCount - visibleH);
 
 					if (matchesKey(data, "up") || matchesKey(data, "k")) {
@@ -379,11 +292,9 @@ export async function showTaskListOverlay(
 	);
 }
 
-// ── Task counting ─────────────────────────────────────────────────────
-
 // ── Tree entry collection ─────────────────────────────────────────────
 
-const STATUS_ICONS = { complete: "", skipped: "", pending: "" } as const;
+const STATUS_ICONS = { complete: ["\uf00c", "success"], skipped: ["\uf068", "muted"], pending: ["\uf10c", "mdHeading"] } as const;
 const BRANCH = "├─";
 const BRANCH_LAST = "└─";
 
@@ -395,11 +306,8 @@ function collectTaskEntries(
 	goalId: string,
 ): void {
 	const branch = isLast ? BRANCH_LAST : BRANCH;
-	const statusIcon = STATUS_ICONS[task.status] ?? STATUS_ICONS.pending;
 
-	const indent = "   " + "  ".repeat(depth - 1);
-	const prefix = `${indent} ${branch} ${statusIcon}`;
-	entries.push({ type: "task", goalId, taskId: task.id, status: task.status, prefix, title: task.title });
+	entries.push({ type: "task", goalId, taskId: task.id, status: task.status, branch: "  ".repeat(depth - 1) + branch, title: task.title });
 
 	if (task.subtasks && task.subtasks.length > 0) {
 		for (let i = 0; i < task.subtasks.length; i++) {

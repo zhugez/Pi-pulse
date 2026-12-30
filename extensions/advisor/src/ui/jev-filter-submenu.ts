@@ -1,8 +1,15 @@
 import type { ClassifierModel } from "@earendil-works/pi-ai";
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { Key, matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
+import { Key, matchesKey, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { Component, Focusable } from "@earendil-works/pi-tui";
 
+import {
+  BOX_PADDING,
+  boxHints,
+  boxTitle,
+  CHARM,
+  renderBox,
+} from "../../../shared/ui/index.ts";
 import { JEV_API_KEY_CLASSIFIER } from "../config/types.ts";
 import { readJevClassifierKey } from "../jev/classifier-key-store.ts";
 import type { JevClassifierKeySnapshot } from "../jev/classifier-key-store.ts";
@@ -69,30 +76,55 @@ export class JevFilterSubmenu implements Component, Focusable {
   render(width: number): string[] {
     const { theme } = this.options;
 
-    const lines = [
-      theme.fg("accent", theme.bold("  Jev classifier consultation filter")),
-      "",
-      `  Filter: ${this.enabled ? "On" : "Off"}`,
-      `  Classifier: ${this.options.currentClassifier ?? "not selected"}`,
+    const inner = Math.max(1, width - BOX_PADDING);
+
+    const rows = [
+      `${theme.fg("muted", "Filter:")} ${this.enabled ? theme.fg("success", "● On") : theme.fg("dim", "○ Off")}`,
+      `${theme.fg("muted", "Classifier:")} ${theme.fg("text", this.options.currentClassifier ?? "not selected")}`,
     ];
 
     if (this.mode === "resolving") {
-      lines.push("", "  Checking selected classifier availability…");
+      rows.push(
+        "",
+        theme.fg("muted", "Checking selected classifier availability…")
+      );
     } else if (this.notice) {
-      lines.push("", theme.fg("warning", `  ${this.notice}`));
+      rows.push(
+        "",
+        ...wrapTextWithAnsi(theme.fg("warning", this.notice), inner)
+      );
     }
 
     if (this.mode === "menu") {
-      lines.push("");
+      rows.push("");
 
       for (const [index, action] of actionsFor(this.enabled).entries()) {
-        lines.push(
-          `${index === this.selectedIndex ? "→ " : "  "}${labelFor(action)}`
+        rows.push(
+          index === this.selectedIndex
+            ? theme.fg("accent", `→ ${labelFor(action)}`)
+            : `  ${theme.fg("text", labelFor(action))}`
         );
       }
     }
 
-    return lines.map((line) => truncateToWidth(line, width));
+    return renderBox(
+      [
+        {
+          label: boxTitle(
+            CHARM.heart,
+            "Jev classifier consultation filter",
+            theme
+          ),
+          rows,
+        },
+      ],
+      this.mode === "menu"
+        ? theme.fg("dim", boxHints(["↑↓ move", "enter select"], width))
+        : theme.fg("borderAccent", CHARM.flower),
+      width,
+      theme,
+      "borderAccent"
+    );
   }
 
   handleInput(keyData: string): void {

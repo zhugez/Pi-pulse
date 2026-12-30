@@ -12,6 +12,7 @@ import type {
 import { wrapTextWithAnsi } from '@earendil-works/pi-tui';
 
 import { compact } from './live-throughput-status.ts';
+import { boxTitle, CHARM, renderStatusBox } from './shared/ui/index.ts';
 
 const clean = (text: string) => stripVTControlCharacters(text).replace(/\p{Cc}/gu, ' ');
 
@@ -124,7 +125,13 @@ export default function registerSessionFooter(pi: ExtensionAPI): void {
       const unsubscribe = data.onBranchChange(repaint);
       return {
         invalidate() {},
-        render: (width) => renderSessionFooter(current ?? ctx, data, theme, pi.getThinkingLevel(), width),
+        render: (width) =>
+          renderStatusBox(
+            boxTitle(CHARM.heart, 'session', theme),
+            (inner) => renderSessionFooter(current ?? ctx, data, theme, pi.getThinkingLevel(), inner),
+            width,
+            theme,
+          ),
         dispose() {
           unsubscribe();
           installed = false;

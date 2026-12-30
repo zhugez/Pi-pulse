@@ -2,7 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { StatusCtx, UsageMode } from "./core.ts";
 import { asRecord } from "./data.ts";
 import { safeModel } from "./session-state.ts";
-import { renderModelHealth } from "./telemetry.ts";
+import { renderModelHealth, renderTelemetryDock } from "./telemetry.ts";
 import type { ModelHealth, SessionTelemetry } from "./telemetry.ts";
 
 export type TelemetryDockDeps = Readonly<{
@@ -55,7 +55,7 @@ export function createTelemetryDock(deps: TelemetryDockDeps) {
 			ui.setStatus("usage-model-health", undefined);
 			ui.setWidget("usage-model-health", (_tui, theme) => ({
 				invalidate() {},
-				render: (width: number) => deps.getMode() !== "off" ? renderModelHealth(health, theme, width, state) : [],
+				render: (width: number) => deps.getMode() !== "off" ? renderTelemetryDock(health, theme, width, state) : [],
 			}), { placement: "belowEditor" });
 			dockVisible = true;
 			announceTelemetry(!!(state.compact || state.fast));

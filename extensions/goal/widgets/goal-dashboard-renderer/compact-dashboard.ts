@@ -1,7 +1,8 @@
 import { DEFAULT_GOAL_KEYBINDINGS, type GoalDashboardKeybindings, formatGoalKeybinding } from "../../goal-settings.ts";
-import { type GoalDashboardModel, anchoredScrollOffset, compactTaskViewportRows, deriveTaskListViewport, formatBudget } from "../goal-dashboard-model.ts";
+import { type GoalDashboardModel, anchoredScrollOffset, compactTaskViewportRows, deriveTaskListViewport } from "../goal-dashboard-model.ts";
 import { type GoalKeybinding, bindingKeys } from "../../goal-controls.ts";
-import { type RenderColor, accent, boxFooter, boxHeader, boxLine, boxSectionRule, dim, fit, frame, layoutMode, muted, progressBar, specFor, statusLine, success } from "./box-chrome.ts";
+import { accent, boxFooter, boxHeader, boxLine, boxSectionRule, budgetLine, dim, fit, goalTitle, layoutMode, muted, progressBar, specFor, statusLine, success } from "./box-chrome.ts";
+import { BADGE_PADDING, BOX_PADDING, EDGE_PADDING } from "../../../shared/ui/index.ts";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { renderCompactTaskRows } from "./task-rows.ts";
 import { visibleWidth } from "@earendil-works/pi-tui";
@@ -18,34 +19,26 @@ export function renderCompactDashboard(
 	width: number,
 	opts: { footerHint?: string; scrollOffset?: number; keybindings?: GoalDashboardKeybindings; auditorKey?: GoalKeybinding } = {},
 ): string[] {
-	const safeWidth = Math.max(10, width);
-	const mode = layoutMode(safeWidth);
+	const mode = layoutMode(width);
 	const spec = specFor(mode);
-	const inner = safeWidth - 2;
+	const inner = width - BOX_PADDING;
 	const lines: string[] = [];
 
-	lines.push(boxHeader(theme, safeWidth, `${accent(theme, "goal")} ${frame(theme, `─ ${model.title}`)}`));
+	lines.push(boxHeader(theme, width, goalTitle(theme, model)));
 
 	// Status line.
 	if (model.status.code === "complete") {
-		lines.push(boxLine(theme, safeWidth, `${success(theme, "")} ${success(theme, "All required work is complete.")}`));
+		lines.push(boxLine(theme, width, `${success(theme, "")} ${success(theme, "All required work is complete.")}`));
 	} else {
-		lines.push(boxLine(theme, safeWidth, model.idlePacing ? fit(model.idlePacing, inner) : statusLine(theme, model)));
+		lines.push(boxLine(theme, width, model.idlePacing ? fit(model.idlePacing, inner) : statusLine(theme, model)));
 	}
 
-	for (const row of model.scheduling ?? []) if (row !== model.idlePacing) lines.push(boxLine(theme, safeWidth, muted(theme, fit(row, inner))));
+	for (const row of model.scheduling ?? []) if (row !== model.idlePacing) lines.push(boxLine(theme, width, muted(theme, fit(row, inner))));
 
-	// Budget (when configured): fuel gauge + amount, amber until the budget is
-	// exhausted, then soft red.
-	if (model.budget) {
-		const fuel = model.budget.used >= model.budget.total ? "error" : "mdHeading";
-		lines.push(boxLine(theme, safeWidth, `${muted(theme, "Budget")} ${theme.fg(fuel as RenderColor, formatBudget(model.budget.used, model.budget.total))}`));
-	}
+	if (model.budget) lines.push(boxLine(theme, width, budgetLine(theme, model.budget, spec.headerBarWidth)));
 
 	// §auditor-toggle: the focused goal's independent-auditor status is the
-	// bottom-right border dot (green on / muted gray off, see the footer
-	// below); wide/medium footers right-align a note next to it explaining
-	// that Ctrl+Shift+A turns the auditor on and off.
+	// bottom-right border dot (see the footer below).
 
 	// §9.1 compact task counts + progress bars live in the Tasks header row
 	// (below); the standalone progress lines were removed in favor of it.
@@ -56,21 +49,17 @@ export function renderCompactDashboard(
 	// it. The current task's subtask progress lives in the header segment, and
 	// per-row subtask markers show which tasks have subtasks.
 	const topLevel = model.taskTree.filter((node) => node.depth === 0);
-	const compactRows = compactTaskViewportRows(safeWidth);
+	const compactRows = compactTaskViewportRows(width);
 	const listOverflows = topLevel.length > compactRows;
 	if (topLevel.length > 0) {
 		const offset = opts.scrollOffset ?? anchoredScrollOffset(topLevel, compactRows);
 		const viewport = deriveTaskListViewport(topLevel.length, compactRows, offset);
-		// §9.1/§9.3 header row: counts first (`check N done · M open`, skipped
-		// counts as done), compact task progress bar, then the current task's
-		// subtask progress bar beside it (` · Sub done/total `, wide/medium;
-		// narrow drops the word `Sub` so the full counts fit at 50 cols;
-		// minimal omits the segment — counts + task bar alone cannot share 38
-		// inner columns with a second bar). All muted: the header stays one
-		// frame-tone block. The standalone compact progress lines were removed
-		// in favor of this row.
+		// §9.1/§9.3 header row: counts first (skipped counts as done), then a
+		// badge with the task progress bar and the current task's subtask bar
+		// (` · Sub done/total `, wide/medium; narrow drops the word `Sub`;
+		// minimal omits the segment, which has no room beside the counts).
 		const headerLabel = model.taskProgress
-			? `Tasks · ${model.taskProgress.completed} done · ${model.taskProgress.total - model.taskProgress.completed} open`
+			? `Tasks · ${model.taskProgress.completed}/${model.taskProgress.total} done`
 			: "Tasks";
 		let headerRight = model.taskProgress ? progressBar(theme, model.taskProgress.percentage, spec.headerBarWidth) : "";
 		if (model.currentTask && model.currentTask.totalSubtasks > 0 && mode !== "minimal") {
@@ -78,24 +67,24 @@ export function renderCompactDashboard(
 			const subWord = mode === "narrow" ? "" : "Sub ";
 			headerRight += `${muted(theme, ` · ${subWord}`)}${muted(theme, `${model.currentTask.completedSubtasks}/${model.currentTask.totalSubtasks}`)} ${subBar}`;
 		}
-		lines.push(boxSectionRule(theme, safeWidth, headerLabel, headerRight));
+		lines.push(boxSectionRule(theme, width, headerLabel, headerRight));
 		for (const row of renderCompactTaskRows(theme, topLevel, viewport, inner)) {
-			lines.push(boxLine(theme, safeWidth, row));
+			lines.push(boxLine(theme, width, row));
 		}
 	}
 
 	// §9.4: all top-level tasks done and no current task → "All tasks complete".
 	if (!model.currentTask && model.taskProgress && model.taskProgress.completed === model.taskProgress.total && model.status.code !== "complete") {
-		lines.push(boxLine(theme, safeWidth, `${muted(theme, "Current")}  ${accent(theme, "All tasks complete")}`));
+		lines.push(boxLine(theme, width, `${muted(theme, "Current")}  ${accent(theme, "All tasks complete")}`));
 	}
 
 	// Current task (persisted focus or inferred first pending).
 	if (model.currentTask) {
 		if (mode === "minimal") {
-			lines.push(boxLine(theme, safeWidth, `${accent(theme, "")} ${accent(theme, fit(model.currentTask.title, inner - 3))}`));
+			lines.push(boxLine(theme, width, `${accent(theme, "")} ${accent(theme, fit(model.currentTask.title, inner - 2))}`));
 		} else {
 			const titleBudget = inner - visibleWidth(`Current  ${model.currentTask.id} · `);
-			lines.push(boxLine(theme, safeWidth, `${muted(theme, "Current")}  ${accent(theme, model.currentTask.id)} · ${accent(theme, fit(model.currentTask.title, titleBudget))}`));
+			lines.push(boxLine(theme, width, `${muted(theme, "Current")}  ${accent(theme, model.currentTask.id)} · ${accent(theme, fit(model.currentTask.title, titleBudget))}`));
 		}
 	}
 
@@ -105,23 +94,23 @@ export function renderCompactDashboard(
 
 	// Goal-level verification (§11.1): truncated first line in compact.
 	if (model.goalVerificationContract && mode !== "minimal") {
-		lines.push(boxLine(theme, safeWidth, `${muted(theme, "Verify")}   ${fit(model.goalVerificationContract.replace(/\s+/g, " "), inner - 9)}`));
+		lines.push(boxLine(theme, width, `${muted(theme, "Verify")}   ${fit(model.goalVerificationContract.replace(/\s+/g, " "), inner - 9)}`));
 	}
 
 	// Blocked details (§4.5).
 	if (model.status.code === "blocked") {
-		if (model.status.reason) lines.push(boxLine(theme, safeWidth, `${theme.fg("error", "Blocker")}  ${muted(theme, fit(model.status.reason, inner - 10))}`));
-		if (spec.showPauseAction && model.status.suggestedAction) lines.push(boxLine(theme, safeWidth, `${muted(theme, "Action")}   ${fit(model.status.suggestedAction, inner - 9)}`));
+		if (model.status.reason) lines.push(boxLine(theme, width, `${theme.fg("error", "Blocker")}  ${muted(theme, fit(model.status.reason, inner - 10))}`));
+		if (spec.showPauseAction && model.status.suggestedAction) lines.push(boxLine(theme, width, `${muted(theme, "Action")}   ${fit(model.status.suggestedAction, inner - 9)}`));
 	}
 
 	// Paused details (§4.4).
 	if (model.status.code === "paused" && model.status.reason) {
-		lines.push(boxLine(theme, safeWidth, `${muted(theme, "Reason")}   ${fit(model.status.reason, inner - 9)}`));
+		lines.push(boxLine(theme, width, `${muted(theme, "Reason")}   ${fit(model.status.reason, inner - 9)}`));
 	}
 
 	// File path (§4.1 example shows the active file).
 	if (spec.showPath && model.filePath) {
-		lines.push(boxLine(theme, safeWidth, `${dim(theme, `File     ${model.filePath}`)}`));
+		lines.push(boxLine(theme, width, `${dim(theme, `File     ${model.filePath}`)}`));
 	}
 
 	const keybindings = opts.keybindings ?? DEFAULT_GOAL_KEYBINDINGS.dashboard;
@@ -141,17 +130,14 @@ export function renderCompactDashboard(
 				: `${scrollHint}: scroll`
 			: expandHint);
 	// The auditor dot sits at the bottom-right of the border: green when the
-	// focused goal's independent auditor is on, muted gray when off. In
-	// wide/medium a right-aligned note (same frame tone as the hint) explains
-	// that Ctrl+Shift+A turns the auditor on and off; narrow/minimal keep
-	// just the dot. The boxFooter right slot pushes both to the right edge,
-	// so the chord and its note are right-aligned by construction.
+	// focused goal's independent auditor is on, muted gray when off. Wide and
+	// medium footers name its toggle key too, when that leaves the hint whole.
 	const auditorDot = model.auditorEnabled ? success(theme, "") : muted(theme, "");
 	const auditorKey = opts.auditorKey ?? "ctrl+shift+a";
-	const right =
-		(mode === "wide" || mode === "medium") && bindingKeys(auditorKey).length
-			? `${frame(theme, `${formatGoalKeybinding(auditorKey)}: toggle auditor`)} ${auditorDot}`
-			: auditorDot;
-	lines.push(boxFooter(theme, safeWidth, footerHint, right));
+	const auditorNote = `${dim(theme, `${formatGoalKeybinding(auditorKey)}: toggle auditor`)} ${auditorDot}`;
+	const showNote = (mode === "wide" || mode === "medium")
+		&& bindingKeys(auditorKey).length > 0
+		&& visibleWidth(footerHint) + visibleWidth(auditorNote) + BADGE_PADDING + EDGE_PADDING <= width;
+	lines.push(boxFooter(theme, width, footerHint, showNote ? auditorNote : auditorDot));
 	return lines;
 }

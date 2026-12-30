@@ -1,7 +1,13 @@
 import { getSettingsListTheme } from "@earendil-works/pi-coding-agent";
-import { SettingsList, truncateToWidth } from "@earendil-works/pi-tui";
+import { SettingsList } from "@earendil-works/pi-tui";
 import type { Component, Focusable } from "@earendil-works/pi-tui";
 
+import {
+  BOX_PADDING,
+  boxTitle,
+  CHARM,
+  renderBox,
+} from "../../../shared/ui/index.ts";
 import {
   rainbowGradient,
   SIMPLE_MODE_GRADIENT_INTERVAL_MS,
@@ -72,13 +78,24 @@ export class AdvisorSettingsSelector implements Component, Focusable {
   }
 
   render(width: number): string[] {
-    const border = this.options.theme.fg(
-      "border",
-      "─".repeat(Math.max(1, width))
-    );
+    // Every submenu draws its own box.
+    if (this.settingsList.submenuComponent) {
+      return [...this.settingsList.render(width)];
+    }
 
-    return [border, ...this.settingsList.render(width), border].map((line) =>
-      truncateToWidth(line, width)
+    const { theme } = this.options;
+
+    return renderBox(
+      [
+        {
+          label: boxTitle(CHARM.heart, "Advisor settings", theme),
+          rows: this.settingsList.render(Math.max(1, width - BOX_PADDING)),
+        },
+      ],
+      theme.fg("borderAccent", CHARM.flower),
+      width,
+      theme,
+      "borderAccent"
     );
   }
 

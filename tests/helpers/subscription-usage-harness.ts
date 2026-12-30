@@ -52,7 +52,7 @@ export function harness(t: TestContext, mode = "bars", codexLbProviders: string[
 	const ctx = {
 		model: { provider: "openai-codex", id: "gpt-5" },
 		ui: {
-			theme: { fg: (_color: string, text: string) => text },
+			theme: { fg: (_color: string, text: string) => text, bold: (text: string) => text },
 			setStatus: (key: string, text: string | undefined) => statuses.set(key, text),
 			notify: () => {},
 		},

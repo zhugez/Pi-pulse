@@ -237,6 +237,7 @@ test('btw loads through Pi and registers its commands', () => {
   try {
     const dir = join(agentDir, 'btw');
     cpSync(new URL('../extensions/btw', import.meta.url), dir, { recursive: true });
+    cpSync(new URL('../extensions/shared', import.meta.url), join(agentDir, 'shared'), { recursive: true });
     const result = spawnSync(
       process.env.PI_BIN ?? 'pi',
       ['--offline', '--mode', 'rpc', '--no-session', '-ne', '-e', join(dir, 'index.ts')],

@@ -21,6 +21,7 @@ import {
 	renderCurrentTaskBlock,
 	renderUnfocusedDashboard,
 } from "./widgets/goal-dashboard-renderer.ts";
+import { BOX_PADDING, boxTitle, CHARM, renderBox } from "../shared/ui/index.ts";
 import type { CheckpointHealth } from "./goal-session-health.ts";
 import { buildHealthStatus } from "./goal-status/health-status.ts";
 
@@ -113,16 +114,8 @@ function lastAuditBlock(
 ): string {
 	const verdictLabel = audit.verdict === "approved" ? "APPROVED" : audit.verdict === "disapproved" ? "CHANGES REQUIRED" : "ERROR";
 	const line = `Last audit: ${verdictLabel} (${audit.at.slice(0, 10)}) — ${truncateText(audit.report.replace(/\s+/g, " "), 90)}`;
-	const inner = Math.max(4, width - 2);
-	return [
-		`╭─ Audit result ─ ${verdictLabel} ${"─".repeat(Math.max(1, inner - visibleLen(`─ Audit result ─ ${verdictLabel} `) - 1))}╮`,
-		`│ ${truncateText(line, inner - 2)}${" ".repeat(Math.max(0, inner - 2 - truncateText(line, inner - 2).length))}│`,
-		`╰${"─".repeat(inner)}╯`,
-	].join("\n");
-}
-
-function visibleLen(value: string): number {
-	return value.length;
+	const label = boxTitle(CHARM.sparkle, `Audit result · ${verdictLabel}`, PLAIN_THEME);
+	return renderBox([{ label, rows: [truncateText(line, width - BOX_PADDING)] }], CHARM.flower, width, PLAIN_THEME, "borderMuted").join("\n");
 }
 
 // ── Verbose (§13.2) ─────────────────────────────────────────────────────────

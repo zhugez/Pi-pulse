@@ -1,10 +1,10 @@
 import { goalDialogControls } from "./goal-dialog-controls.ts";
-import { TASK_MARK, taskMark } from "./goal-format.ts";
-import { truncateToWidth } from "./widgets/text-cache.ts";
+import { taskMark } from "./goal-format.ts";
 import type { Component, TUI } from "@earendil-works/pi-tui";
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import type { GoalTask } from "./goal-record.ts";
-import { borderedLine, dialogInnerWidth, horizontalRule } from "./widgets/dialog-scaffold.ts";
+import { boxHints, boxTitle, CHARM, renderBox } from "../shared/ui/index.ts";
+import { choiceRows, DIALOG_MAX_WIDTH } from "./widgets/dialog-scaffold.ts";
 
 /** Render a task tree for confirmation dialogs (structural view). */
 export function renderConfirmationTasks(tasks: readonly GoalTask[], indent: number): string[] {
@@ -78,7 +78,6 @@ async function showTaskListConfirmationDialog(ctx: ExtensionContext, proposalTex
 			const BODY_LINES = proposalText.split("\n");
 			const MAX_BODY = 16;
 
-			const accent = (s: string) => theme.fg("accent", s);
 			const dim = (s: string) => theme.fg("dim", s);
 			const muted = (s: string) => theme.fg("muted", s);
 
@@ -94,48 +93,27 @@ async function showTaskListConfirmationDialog(ctx: ExtensionContext, proposalTex
 				},
 
 				render(width: number): string[] {
-					const termWidth = Math.min(width, 80);
-					const innerWidth = dialogInnerWidth(termWidth);
-
-					const line = (leftContent: string): string => borderedLine(accent, innerWidth, leftContent);
-
-					const horizLine = horizontalRule(innerWidth);
-					const lines: string[] = [];
-					const p = "  ";
-
-					// ── Header ────────────────────────────────────────────────
-					lines.push(accent(`┌${horizLine}┐`));
-					lines.push(line(p + theme.bold("Task list confirmation")));
-					lines.push(accent(`├${horizLine}┤`));
-
-					// ── Body: the proposed task tree ─────────────────────────
-					const body = BODY_LINES.slice(0, MAX_BODY);
-					for (const raw of body) {
-						const trimmed = raw;
-						lines.push(line(p + truncateToWidth(muted(trimmed || " "), innerWidth - p.length, "…")));
-					}
-					if (BODY_LINES.length > MAX_BODY) {
-						lines.push(line(p + dim(`+${BODY_LINES.length - MAX_BODY} more lines`)));
-					}
-					lines.push(accent(`├${horizLine}┤`));
-
-					// ── Options ─────────────────────────────────────────────
-					OPTIONS.forEach((opt, i) => {
-						const isSelected = i === selectedIndex;
-						const marker = isSelected ? " " : "  ";
-						const label = isSelected ? theme.fg("accent", opt.label) : opt.label;
-						lines.push(line(p + marker + truncateToWidth(label, innerWidth - 6, "…")));
-						if (isSelected) {
-							lines.push(line(p + " ".repeat(4) + truncateToWidth(dim(opt.description), innerWidth - 10, "…")));
-						}
-					});
-
-					// ── Footer ───────────────────────────────────────────────
-					lines.push(accent(`├${horizLine}┤`));
-					lines.push(line(p + dim(`${controls.hint("confirm")} to select  ·  ${controls.navigationHint()} to navigate  ·  ${controls.hint("cancel")} = keep current tasks`)));
-					lines.push(accent(`└${horizLine}┘`));
-
-					return lines;
+					const boxWidth = Math.min(width, DIALOG_MAX_WIDTH);
+					const body = BODY_LINES.slice(0, MAX_BODY).map((row) => muted(row));
+					if (BODY_LINES.length > MAX_BODY) body.push(dim(`… +${BODY_LINES.length - MAX_BODY} more lines`));
+					const hints = [
+						`${controls.navigationHint()} move`,
+						`${controls.hint("confirm")} select`,
+						`${controls.hint("cancel")} keep current tasks`,
+					];
+					return renderBox(
+						[
+							{ label: boxTitle(CHARM.heart, "Task list confirmation", theme), rows: body },
+							{
+								label: boxTitle(CHARM.sparkle, "Use this list?", theme),
+								rows: choiceRows(OPTIONS, selectedIndex, boxWidth, theme, "accent"),
+							},
+						],
+						dim(boxHints(hints, boxWidth)),
+						boxWidth,
+						theme,
+						"borderAccent",
+					);
 				},
 
 				handleInput(data: string): void {

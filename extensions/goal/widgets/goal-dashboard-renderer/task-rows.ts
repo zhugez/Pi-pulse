@@ -4,6 +4,7 @@ import { type RenderColor, accent, amber, boxLine, dim, fit, muted } from "./box
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { wrapTextWithAnsi } from "../text-cache.ts";
+import { BOX_PADDING } from "../../../shared/ui/index.ts";
 
 // ── task tree rows (§9.2) ───────────────────────────────────────────────────
 
@@ -82,7 +83,7 @@ export function activityMarker(item: GoalActivityItem): { symbol: string; color:
 }
 /** Wrap long contract/evidence text safely at the inner width (§11.1). */
 export function wrappedBlock(theme: Theme, width: number, label: string, text: string): string[] {
-	const inner = Math.max(4, width - 2);
+	const inner = width - BOX_PADDING;
 	const prefix = label ? `${label}: ` : "";
 	const indent = " ".repeat(visibleWidth(prefix));
 	const wrapped = wrapTextWithAnsi(text.replace(/\s+/g, " ").trim(), Math.max(8, inner - visibleWidth(prefix)));

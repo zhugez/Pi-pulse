@@ -19,8 +19,9 @@ import {
   type ToolLoadout,
   type ToolResultEvent,
 } from '@earendil-works/pi-coding-agent';
-import { Markdown, truncateToWidth, type Component, type TUI } from '@earendil-works/pi-tui';
+import { Markdown, type Component, type TUI } from '@earendil-works/pi-tui';
 
+import { BOX_PADDING, boxHints, boxTitle, CHARM, renderBox, type PanelTheme } from '../shared/ui/index.ts';
 import { BRIDGE, closeToolCalls, refusal, SCOPE, sideTools, stripTools, type ToolRunner } from './fork.ts';
 import {
   failure,
@@ -45,6 +46,7 @@ export class SideChat {
   thread: AgentMessage[] = [];
   run: Run | undefined;
   status = '';
+  modelId = '';
   visible = false;
   tui: TUI | undefined;
   loadout: ToolLoadout | undefined;
@@ -118,11 +120,11 @@ export class SideChat {
     this.render();
   }
 
-  header(): string {
+  header(theme: PanelTheme): string {
     const run = this.run;
-    const state = run ? (run.tool ? `running ${run.tool}` : 'working') : this.status;
-    const keys = '/btw:stop · /btw:clear · /btw:inject · /btw hides';
-    return ['btw', run?.readonly && 'read-only', state, keys].filter(Boolean).join(' · ');
+    const state = run ? (run.tool ? `running ${run.tool}` : 'working') : this.status.replace(/\s+/g, ' ');
+    const details = [run?.readonly && 'read-only', state].filter(Boolean).map((part) => ` · ${part}`);
+    return boxTitle(run ? CHARM.flower : CHARM.heart, 'btw', theme) + theme.fg('dim', details.join(''));
   }
 
   panel(theme: Theme): Component {
@@ -130,9 +132,20 @@ export class SideChat {
       render: (width: number) => {
         const run = this.run;
         const messages = [...this.thread, ...(run?.messages ?? []), ...(run?.partial ? [run.partial] : [])];
-        const body = new Markdown(transcript(messages), 1, 0, getMarkdownTheme()).render(width);
-        const rows = Math.max(6, Math.floor((process.stdout.rows || 30) * 0.4));
-        return [truncateToWidth(theme.fg('accent', this.header()), width), ...body.slice(-rows)];
+        const markdown = new Markdown(transcript(messages), 0, 0, getMarkdownTheme());
+        const body = markdown.render(Math.max(1, width - BOX_PADDING));
+        const limit = Math.max(6, Math.floor((process.stdout.rows || 30) * 0.4));
+        // The panel follows the end of the thread; the first row says how much is above it.
+        const hidden = body.length > limit ? body.length - limit + 1 : 0;
+        const rows = hidden ? [theme.fg('dim', `↑ ${hidden} earlier lines`), ...body.slice(hidden)] : body;
+        const hints = ['/btw:stop', '/btw:clear', '/btw:inject', '/btw hides'];
+        return renderBox(
+          [{ label: this.header(theme), rows, badge: this.modelId && theme.fg('muted', this.modelId) }],
+          theme.fg('dim', boxHints(hints, width)),
+          width,
+          theme,
+          'borderMuted',
+        );
       },
       invalidate() {},
     };
@@ -167,6 +180,7 @@ export class SideChat {
     const model = ctx.model;
     if (!model) return ctx.ui.notify('/btw needs a selected model.', 'error');
     const source = this.observed ? 'observed' : 'rebuilt';
+    this.modelId = model.id;
     const main = closeToolCalls(this.mainTranscript(ctx));
     const prompt = promptFor(question, readonly, this.thread.length === 0);
     const run: Run = { controller: new AbortController(), readonly, messages: [] };

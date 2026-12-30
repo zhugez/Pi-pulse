@@ -182,6 +182,20 @@ test('footer registration preserves status updates, restores native UI and dispo
   assert.equal(paints, 1);
   f.statuses.set('live-throughput', '42 tok/s');
   assert.ok(component.render(120).join(' ').includes('42 tok/s'));
+  const boxed = component.render(120);
+  assert.match(boxed[0]!, /^╭─ ♡ session ─+╮$/);
+  assert.match(boxed.at(-1)!, /^╰─ ✿ ─+╯$/);
+  assert.ok(boxed.every((line) => visibleWidth(line) === 120));
+  for (let width = 1; width <= 200; width++) {
+    const lines = component.render(width);
+    assert.ok(
+      lines.every((line) => visibleWidth(line) <= width),
+      'overflow at ' + width,
+    );
+    const text = lines.join('').replaceAll(/[ │]/g, '');
+    for (const value of ['xingchiapi/gpt-6.1-sol', 'lasthit99.5%', '22.9%of1.0M', 'cwd~', '42tok/s'])
+      assert.ok(text.includes(value), value + ' at ' + width);
+  }
   const next = { ...f.ctx, model: { ...f.ctx.model!, id: 'next-model' } } as ExtensionContext;
   await events.get('model_select')!({}, next);
   assert.ok(component.render(120).join(' ').includes('next-model'));

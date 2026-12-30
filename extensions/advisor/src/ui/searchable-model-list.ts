@@ -1,5 +1,5 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { fuzzyFilter, Input, visibleWidth } from "@earendil-works/pi-tui";
+import { fuzzyFilter, Input } from "@earendil-works/pi-tui";
 import type {
   Component,
   Focusable,
@@ -15,11 +15,9 @@ import {
   ellipsize,
   PATH_HEAD_SHARE,
   renderBox,
+  searchRow,
 } from "../../../shared/ui/index.ts";
 import type { RenderRequester } from "./types.ts";
-
-/** Below this row width the search label gives its columns to the input. */
-const MIN_WIDTH_FOR_SEARCH_LABEL = 24;
 
 interface SearchableModelListOptions {
   allOptions: string[];
@@ -108,14 +106,7 @@ export class SearchableModelList implements Component, Focusable {
   render(width: number): string[] {
     const { theme } = this;
     const inner = width - BOX_PADDING;
-    const searchLabel =
-      inner < MIN_WIDTH_FOR_SEARCH_LABEL
-        ? ""
-        : `${theme.fg("borderAccent", CHARM.sparkle)} ${theme.fg("accent", "Search")} `;
-    const [input = ""] = this.searchInput.render(
-      Math.max(1, inner - visibleWidth(searchLabel))
-    );
-    const rows = [searchLabel + input, ""];
+    const rows = [searchRow(this.searchInput, inner, theme), ""];
 
     const maxVisible = 10;
     const total = this.filteredOptions.length;

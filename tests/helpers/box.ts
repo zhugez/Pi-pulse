@@ -9,9 +9,11 @@ export const colorTheme = {
 
 export const strip = (lines: readonly string[]): string[] => lines.map((line) => stripTerminalSequences(line));
 
-export function assertBoxFits(render: (width: number) => string[]): void {
-  for (let width = 1; width <= 200; width++) {
-    const lines = render(width);
+/** Dialogs that stay narrow on wide terminals pass the width they stop growing at. */
+export function assertBoxFits(render: (width: number) => readonly string[], maxWidth = 200): void {
+  for (let available = 1; available <= 200; available++) {
+    const width = Math.min(available, maxWidth);
+    const lines = render(available);
     for (const [index, line] of lines.entries()) {
       assert.ok(!line.includes("\n"));
       assert.ok(visibleWidth(line) <= width, `width ${width}: ${JSON.stringify(line)}`);

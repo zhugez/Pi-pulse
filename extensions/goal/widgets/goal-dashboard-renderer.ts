@@ -13,7 +13,8 @@
 
 import { type GoalCommands, commandHint } from "../goal-controls.ts";
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { boxFooter, boxHeader, boxLine, frame, muted } from "./goal-dashboard-renderer/box-chrome.ts";
+import { boxTitle, CHARM, renderBox } from "../../shared/ui/index.ts";
+import { muted } from "./goal-dashboard-renderer/box-chrome.ts";
 import { truncateToWidth } from "./text-cache.ts";
 import { visibleWidth } from "@earendil-works/pi-tui";
 export { renderCompactDashboard } from "./goal-dashboard-renderer/compact-dashboard.ts";
@@ -27,14 +28,10 @@ export { renderAuditResultCard, renderAuditorDashboard } from "./goal-dashboard-
  * no-goal branch renders nothing (surfaces without goals).
  */
 export function renderUnfocusedDashboard(openGoalCount: number, theme: Theme, width: number, commands?: GoalCommands): string[] {
-	const safeWidth = Math.max(10, width);
-	const lines: string[] = [];
-	lines.push(boxHeader(theme, safeWidth, frame(theme, "goal ─ Goal focus required")));
 	const goals = openGoalCount === 1 ? "1 open goal is available." : `${openGoalCount} open goals are available.`;
-	lines.push(boxLine(theme, safeWidth, muted(theme, goals)));
-	lines.push(boxLine(theme, safeWidth, muted(theme, `Run ${commandHint("goal-focus", commands)} to choose the goal for this session.`)));
-	lines.push(boxFooter(theme, safeWidth, ""));
-	return lines;
+	const rows = [goals, `Run ${commandHint("goal-focus", commands)} to choose the goal for this session.`].map((row) => muted(theme, row));
+	const label = boxTitle(CHARM.flower, "Goal focus required", theme);
+	return renderBox([{ label, rows }], theme.fg("borderAccent", CHARM.flower), width, theme, "borderMuted");
 }
 
 // ── width safety net (defense in depth) ─────────────────────────────────────

@@ -8,6 +8,10 @@
 - Antigravity Pool: permission requests from `agy` open in a compact dialog with the same cute styling. Long commands show two lines and say how many more are hidden.
 - Todo: the task panel sits in the same rounded box, with a flower while work is open and a heart when all of it is done. The bottom border shows how many tasks are hidden, or the key that expands a collapsed panel.
 - Advisor: the model pickers and the Ask Advisor dialog use the same box, with key hints in the bottom border. The pickers always show your position in the list, and long model names keep their endings. In Ask Advisor, an arrow marks the selected button.
+- Goal: the live goal panel and the task, controls, escape, questionnaire and confirmation dialogs use the same rounded box, with progress and budget chips.
+- BTW: the side panel shows its state, cache/cost and model badge in a boxed header and notes earlier lines when a thread is long.
+- Usage: the telemetry dock boxes multi-row health and session details while keeping the single-row compact form; the clean session footer is boxed too.
+- Advisor: settings lists and their submenus share the same boxed style as the model pickers.
 
 ## [5.0.0] - 2026-12-30
 

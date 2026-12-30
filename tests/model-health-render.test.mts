@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { renderModelHealth } from "../extensions/subscription-usage.ts";
+import { renderTelemetryDock } from "../extensions/subscription-usage/telemetry.ts";
 
 const plain = { fg: (_color: string, text: string) => text };
 const health = new Map([
@@ -78,5 +79,25 @@ test("health toolbar preserves unknown IDs and disambiguates alias collisions", 
   assert.ok(lines.every((line) => visibleWidth(line) <= width));
   const text = lines.join("").replaceAll(" ", "");
   for (const label of ["gpt-6.1-sol✓", "Sol!", "long-unknown-model-id○"]) assert.ok(text.includes(label));
+ }
+});
+
+test("telemetry dock boxes several rows, keeps one row on one line and never drops data", () => {
+ const theme = { ...plain, bold: (text: string) => text };
+ const session = { compact: { tokens: 146_076, limit: 300_000, contextWindow: 1_000_000 }, fast: "on" } as const;
+ const boxed = renderTelemetryDock(health, theme, 80, session);
+ assert.equal(boxed.length, 4);
+ assert.match(boxed[0]!, /^╭─ ✿ telemetry ─+╮$/);
+ assert.match(boxed[1]!, /^│ health   hms\/Flash ✓ 8\.8s .*│$/);
+ assert.match(boxed[2]!, /^│ session  compact in 153\.9k \(30%\)   fast ● +│$/);
+ assert.match(boxed[3]!, /^╰─ ✿ ─+╯$/);
+ assert.deepEqual(renderTelemetryDock(new Map(), theme, 80, session), ["✿ session  compact in 153.9k (30%)   fast ●"]);
+ assert.deepEqual(renderTelemetryDock(new Map(), theme, 80, {}), []);
+ assert.deepEqual(renderTelemetryDock(health, theme, 0, session), []);
+ for (let width = 1; width <= 200; width++) {
+  const lines = renderTelemetryDock(health, theme, width, session);
+  assert.ok(lines.every((line) => visibleWidth(line) <= width), `overflow at width ${width}`);
+  const text = lines.join("").replaceAll(/[ │]/g, "");
+  for (const value of ["hms/Flash✓8.8s", "xingchi/Sol✓23.8s", "xingchi/Astra!", "compactin153.9k(30%)", "fast●"]) assert.ok(text.includes(value), `${value} at ${width}`);
  }
 });

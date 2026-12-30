@@ -95,17 +95,16 @@ export class JevClassifierSubmenu implements Component, Focusable {
 
     this.filtered = filteredChoices;
 
-    const rows = this.filtered.map(
-      (choice, index) =>
-        `${index === this.selectedIndex ? "›" : " "} ${choice.label}`
+    const rows = this.filtered.map((choice, index) =>
+      index === this.selectedIndex
+        ? theme.fg("accent", `→ ${choice.label}`)
+        : `  ${theme.fg("text", choice.label)}`
     );
 
     return renderClassifierList(
       theme,
       width,
-      this.mode === "loading"
-        ? undefined
-        : this.search.render(Math.max(1, width - 10))[0],
+      this.mode === "loading" ? undefined : this.search,
       this.notice,
       rows
     );

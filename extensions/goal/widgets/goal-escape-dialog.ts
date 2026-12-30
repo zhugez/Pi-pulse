@@ -1,8 +1,8 @@
 import { goalDialogControls } from "../goal-dialog-controls.ts";
-import { truncateToWidth } from "./text-cache.ts";
 import type { Component, TUI } from "@earendil-works/pi-tui";
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import { borderedLine, dialogInnerWidth, horizontalRule } from "./dialog-scaffold.ts";
+import { boxHints, boxTitle, CHARM, renderBox } from "../../shared/ui/index.ts";
+import { choiceRows, DIALOG_MAX_WIDTH } from "./dialog-scaffold.ts";
 
 /**
  * Result of the Escape dialog during audit.
@@ -37,7 +37,6 @@ export async function showEscapeDialog(
 			ctx.ui.setWorkingVisible(false);
 
 			let selectedIndex = 1; // Default: "Continue working" (index 1)
-			let cancelled = false;
 
 			const OPTIONS: Array<{ label: string; value: EscapeDialogResult; description: string }> = [
 				{
@@ -52,9 +51,7 @@ export async function showEscapeDialog(
 				},
 			];
 
-			const accent = (s: string) => theme.fg("accent", s);
 			const dim = (s: string) => theme.fg("dim", s);
-			const warning = (s: string) => theme.fg("warning", s);
 
 			// ── Component ────────────────────────────────────────────────────
 			const component: Component & { dispose?(): void } = {
@@ -68,45 +65,29 @@ export async function showEscapeDialog(
 				},
 
 				render(width: number): string[] {
-					const termWidth = Math.min(width, 80);
-					const innerWidth = dialogInnerWidth(termWidth);
-
-					const line = (leftContent: string): string => borderedLine(accent, innerWidth, leftContent);
-
-					const horizLine = horizontalRule(innerWidth);
-					const lines: string[] = [];
-					const p = "  "; // left padding inside the border
-
-					// ── Header ────────────────────────────────────────────────
-					lines.push(accent(`┌${horizLine}┐`));
-					const headerContent = p + theme.bold("Audit interrupted") + dim("  (continue = default)");
-					lines.push(line(truncateToWidth(headerContent, innerWidth, "…")));
-					const truncatedObjective = truncateToWidth(goalObjective, innerWidth - 14, "…");
-					lines.push(line(p + dim("Goal: ") + dim(truncatedObjective)));
-					lines.push(accent(`├${horizLine}┤`));
-
-					// ── Options ─────────────────────────────────────────────
-					OPTIONS.forEach((opt, i) => {
-						const isSelected = i === selectedIndex && !cancelled;
-						const marker = isSelected ? " " : "  ";
-						const label = isSelected ? warning(opt.label) : opt.label;
-						const truncLabel = truncateToWidth(label, innerWidth - 6, "…");
-						lines.push(line(p + marker + truncLabel));
-						if (isSelected && opt.description) {
-							const desc = dim(opt.description);
-							const truncDesc = truncateToWidth(desc, innerWidth - 10, "…");
-							lines.push(line(p + " ".repeat(4) + truncDesc));
-						}
-					});
-
-					// ── Footer ───────────────────────────────────────────────
-					lines.push(accent(`├${horizLine}┤`));
-					const footerText = dim(`${controls.hint("confirm")} to select  ·  ${controls.navigationHint()} to navigate  ·  ${controls.hint("cancel")} = continue working`);
-						const truncFooter = truncateToWidth(footerText, innerWidth - 2, "…");
-					lines.push(line(p + truncFooter));
-					lines.push(accent(`└${horizLine}┘`));
-
-					return lines;
+					const boxWidth = Math.min(width, DIALOG_MAX_WIDTH);
+					const title = boxTitle(CHARM.flower, "Audit interrupted", theme, "warning");
+					const hints = [
+						`${controls.navigationHint()} move`,
+						`${controls.hint("confirm")} select`,
+						`${controls.hint("cancel")} continue working`,
+					];
+					return renderBox(
+						[
+							{
+								label: title + dim(" · continue = default"),
+								rows: [dim(`Goal: ${goalObjective.replace(/\s+/g, " ").trim()}`)],
+							},
+							{
+								label: boxTitle(CHARM.sparkle, "What next?", theme),
+								rows: choiceRows(OPTIONS, selectedIndex, boxWidth, theme, "warning"),
+							},
+						],
+						dim(boxHints(hints, boxWidth)),
+						boxWidth,
+						theme,
+						"borderAccent",
+					);
 				},
 
 				handleInput(data: string): void {
@@ -121,12 +102,10 @@ export async function showEscapeDialog(
 						return;
 					}
 					if (controls.matches(data, "confirm")) {
-						cancelled = false;
 						done(OPTIONS[selectedIndex]!.value);
 						return;
 					}
 					if (controls.matches(data, "cancel")) {
-						cancelled = true;
 						done("continue_working");
 						return;
 					}

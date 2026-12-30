@@ -1,4 +1,5 @@
 /** Terminal-height fitting for the goal questionnaire dialog. */
+import { CHARM } from "../../shared/ui/index.ts";
 
 /**
  * Bound a custom dialog using the regular renderer's frame cache when
@@ -34,14 +35,12 @@ function stripAnsiCodes(value: string): string {
 /**
  * Locate the proposal tasks segment and the options tail in a rendered dialog.
  * Returns null when the dialog is not a proposal-style confirmation (no
- * "Tasks proposed for confirmation:" header / "┌─ TASKS ─" box).
+ * "Tasks proposed for confirmation:" header / "✧ TASKS" section).
  *
  * The scan is ANSI-aware: every rendered line carries `theme.fg(...)` escape
  * sequences in the real TUI (the mock theme does not), so plain-text regexes
  * must be run against the stripped line or the tasks section collapses to its
- * header and every styled task line is sliced out of the bounded frame. The
- * box-drawn bottom border (`└───┘`) after the last task line is kept so the
- * `┌─ TASKS ─┐` box renders complete.
+ * header and every styled task line is sliced out of the bounded frame.
  *
  * The interactive auditor toggle line ("press 'a' to toggle") renders between
  * the context and the options; `tailStart` is pulled back to it so the bounded
@@ -50,7 +49,7 @@ function stripAnsiCodes(value: string): string {
  */
 export function findProposalPresentationSegments(lines: string[], tailStart: number): ProposalPresentationSegments | null {
 	if (tailStart < 0) return null;
-	const tasksStart = lines.findIndex((l) => l.includes("Tasks proposed for confirmation:") || l.includes("┌─ TASKS ─"));
+	const tasksStart = lines.findIndex((l) => l.includes("Tasks proposed for confirmation:") || stripAnsiCodes(l).startsWith(`${CHARM.sparkle} TASKS `));
 	if (tasksStart < 0 || tasksStart >= tailStart) return null;
 	let tasksEnd = tasksStart;
 	for (let i = tasksStart + 1; i < tailStart; i++) {
@@ -59,8 +58,6 @@ export function findProposalPresentationSegments(lines: string[], tailStart: num
 			tasksEnd = i;
 			continue;
 		}
-		// Box-drawn TASKS section bottom border after the last task line.
-		if (tasksEnd > tasksStart && /^[└┐┤┘─]/.test(plain.trim())) tasksEnd = i;
 		break;
 	}
 	// Protect the auditor toggle line: it renders between context and options,

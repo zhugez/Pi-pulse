@@ -1,6 +1,8 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { type Editor, visibleWidth } from "@earendil-works/pi-tui";
 import type { goalDialogControls } from "../goal-dialog-controls.ts";
+import { BOX_PADDING, boxEdge, boxHints, boxRow, boxTitle, CHARM } from "../../shared/ui/index.ts";
+import { SELECTED_MARK } from "../widgets/dialog-scaffold.ts";
 import { truncateToWidth, wrapTextWithAnsi } from "../widgets/text-cache.ts";
 import { findProposalPresentationSegments, fitDialogLines, fitOptionsInFrame } from "./dialog-fit.ts";
 import type { GoalQuestionnaireAnswer, GoalQuestionnaireQuestion } from "./questionnaire-model.ts";
@@ -45,32 +47,32 @@ export interface QuestionnaireRenderInput {
 /** Render the questionnaire dialog lines for `width`, bounded to the terminal height. */
 export function renderQuestionnaireDialog(input: QuestionnaireRenderInput, width: number): string[] {
 	const { theme, controls, editor, taskPresentation, questions, answers, q, opts, currentTab, optionIndex, inputMode, isMulti, auditorToggleInit, auditorEnabled, allAnswered, maxDialogLines, frame } = input;
-	const safeWidth = Math.max(20, width);
+	const inner = Math.max(1, width - BOX_PADDING);
+	// The first and last lines are the labels of the box borders, so the height
+	// fitting below keeps both or replaces them with its scroll indicators.
 	let lines: string[] = [];
-	const add = (s: string) => lines.push(truncateToWidth(s, safeWidth, "…", true));
-	const addWrapped = (s: string) => lines.push(...wrapTextWithAnsi(s, safeWidth));
-	/**
-	 * Wraps a pipe-prefixed line and prepends "│   " to continuation lines
-	 * so wrapped content stays within the ASCII box.
-	 */
-	const PIPE_PREFIX = "│   ";
-	const PIPE_WIDTH = visibleWidth(PIPE_PREFIX);
-	const addWrappedPipe = (styledLine: string) => {
-		const wrapWidth = Math.max(1, safeWidth - PIPE_WIDTH);
-		const wrapped = wrapTextWithAnsi(styledLine, wrapWidth);
-		for (let i = 0; i < wrapped.length; i++) {
-			lines.push(i === 0 ? wrapped[i]! : PIPE_PREFIX + wrapped[i]!);
-		}
+	const add = (s: string) => lines.push(truncateToWidth(s, inner, "…"));
+	const addWrapped = (s: string) => lines.push(...wrapTextWithAnsi(s, inner));
+	/** Wraps section content, indenting every row below its section heading. */
+	const addSectionContent = (styledLine: string) => {
+		lines.push(...wrapTextWithAnsi(styledLine, Math.max(1, inner - 2)).map((row) => `  ${row}`));
 	};
+	let headingEnd = -1;
+	const addSectionHeading = (name: string) => {
+		const heading = `${boxTitle(CHARM.sparkle, name, theme)} `;
+		add(heading + theme.fg("borderMuted", "─".repeat(Math.max(0, inner - visibleWidth(heading)))));
+		headingEnd = lines.length;
+	};
+	const oneLine = (text: string) => text.replace(/\s+/g, " ");
 
 	/** Render context lines with per-line styling. No truncation. */
 	const renderContextLines = (context: string): void => {
 		const rawLines = context.split("\n");
 		for (const rawLine of rawLines) {
 			const trimmed = rawLine.trim();
-			// Empty line — preserve as spacing
+			// Empty line — preserve as spacing, except right below a heading
 			if (!trimmed) {
-				lines.push("");
+				if (lines.length !== headingEnd) lines.push("");
 				continue;
 			}
 
@@ -80,50 +82,36 @@ export function renderQuestionnaireDialog(input: QuestionnaireRenderInput, width
 				continue;
 			}
 
-			// 2. Section marker — "─── Name ───" → full-width box-drawing header
-			const sectionMatch = trimmed.match(/^───\s+(.+?)\s+───$/);
+			// 2. Section marker — "─── Name ───" or the top border "┌─ Name ───┐"
+			const sectionMatch = trimmed.match(/^(?:───|┌─)\s+(.+?)\s+─+┐?$/);
 			if (sectionMatch) {
-				const sectionName = sectionMatch[1];
-				const namePart = ` ${sectionName} `;
-				const left = "┌─";
-				const right = "─┐";
-				const fill = Math.max(0, safeWidth - 2 - visibleWidth(left + namePart + right));
-				add(theme.fg("accent", left + namePart + "─".repeat(fill) + right));
+				addSectionHeading(sectionMatch[1]!);
 				continue;
 			}
+			// The dialog box already frames the section, so its bottom border is left out.
+			if (/^└─+┘$/.test(trimmed)) continue;
 
 			// 3. Lines with │ prefix come from buildDraftConfirmationText / buildTweakConfirmationText.
 			if (trimmed.startsWith("│")) {
-				const afterPipe = trimmed.slice(1).trim();
+				// The box replaces the pipe; keep any indent beyond its three-space gutter.
+				const content = trimmed.slice(1).replace(/^ {1,3}/, "");
 				// 3a. Task marker under │ prefix — detect before key-value to avoid
 				// "marker t1: ..." being misinterpreted as a key-value pair.
-				const pipeTaskMatch = afterPipe.match(/^(\[.\]|[])(\s+)(.+)$/);
+				const pipeTaskMatch = content.trimStart().match(/^(\[.\]|[])(\s+)(.+)$/);
 				if (pipeTaskMatch) {
-					const bracket = pipeTaskMatch[1]!;
-					const sep = pipeTaskMatch[2]!;
-					const rest = pipeTaskMatch[3]!;
-					// Preserve inner whitespace between │ and the task marker (e.g. "   " in "│   [x]...")
-					const pipeContent = trimmed.slice(1);
-					const innerWs = pipeContent.slice(0, pipeContent.length - pipeContent.trimStart().length);
-					const linePrefix = "│" + innerWs;
-					const marker = taskPresentation(bracket);
-					addWrappedPipe(linePrefix + theme.fg(marker.color, marker.symbol) + sep + theme.fg("muted", rest));
+					const indent = content.slice(0, content.length - content.trimStart().length);
+					const marker = taskPresentation(pipeTaskMatch[1]!);
+					addSectionContent(indent + theme.fg(marker.color, marker.symbol) + pipeTaskMatch[2]! + theme.fg("muted", pipeTaskMatch[3]!));
 					continue;
 				}
-				// 3b. Key-value content (e.g. "│   Mode: Normal goal", "│   Auto-continue: yes")
-				if (afterPipe.includes(": ")) {
-					const colonIdx = afterPipe.indexOf(": ");
-					const val = afterPipe.slice(colonIdx + 2).trim();
-					const keyPart = rawLine.slice(0, rawLine.indexOf(afterPipe) + colonIdx + 2);
-					if (val === "yes" || val === "no") {
-						addWrappedPipe(theme.fg("muted", keyPart) + theme.fg(val === "yes" ? "success" : "warning", val));
-						continue;
-					}
-					addWrappedPipe(theme.fg("muted", rawLine));
+				// 3b. Yes/no values (e.g. "│   Auto-continue: yes")
+				const toggleMatch = content.match(/^(.*?: +)(yes|no)$/);
+				if (toggleMatch) {
+					addSectionContent(theme.fg("muted", toggleMatch[1]!) + theme.fg(toggleMatch[2] === "yes" ? "success" : "warning", toggleMatch[2]!));
 					continue;
 				}
 				// 3c. Generic content under │ prefix (topic, goal text, etc.)
-				addWrappedPipe(theme.fg("muted", rawLine));
+				addSectionContent(theme.fg("muted", content));
 				continue;
 			}
 
@@ -158,7 +146,9 @@ export function renderQuestionnaireDialog(input: QuestionnaireRenderInput, width
 		}
 	};
 
-	add(theme.fg("accent", "─".repeat(safeWidth)));
+	const onSubmitTab = currentTab === questions.length;
+	const progress = isMulti && !onSubmitTab ? theme.fg("dim", ` · ${currentTab + 1}/${questions.length}`) : "";
+	lines.push((onSubmitTab ? boxTitle(CHARM.heart, "Ready to submit", theme) : boxTitle(CHARM.flower, "Goal question", theme)) + progress);
 	// Lines up to the question line (top border, tabs, question incl.
 	// wraps) are the protected head — the slice below must never hide them.
 	let protectedCount = lines.length;
@@ -174,7 +164,7 @@ export function renderQuestionnaireDialog(input: QuestionnaireRenderInput, width
 		const submitText = "  Submit ";
 		tabs.push(currentTab === questions.length ? theme.bg("selectedBg", theme.fg("text", submitText)) : theme.fg(allAnswered() ? "success" : "dim", submitText));
 		tabs.push(" →");
-		add(` ${tabs.join("")}`);
+		add(tabs.join(""));
 		lines.push("");
 		protectedCount = lines.length;
 	}
@@ -185,7 +175,7 @@ export function renderQuestionnaireDialog(input: QuestionnaireRenderInput, width
 			const start = lines.length;
 			const opt = opts[i]!;
 			const selected = i === optionIndex;
-			const prefix = selected ? theme.fg("accent", " ") : "  ";
+			const prefix = selected ? theme.fg("accent", `${SELECTED_MARK} `) : "  ";
 			const recTag = !opt.isCustom && q?.recommended === i ? theme.fg("success", " ") : "";
 			addWrapped(prefix + theme.fg(selected ? "accent" : "text", `${i + 1}. ${opt.label}`) + recTag);
 			frame.optionRanges[i] = [start, lines.length - 1];
@@ -193,7 +183,7 @@ export function renderQuestionnaireDialog(input: QuestionnaireRenderInput, width
 	}
 
 	if (inputMode && q) {
-		addWrapped(theme.fg("text", ` ${q.question}`));
+		addWrapped(theme.fg("text", q.question));
 		protectedCount = lines.length;
 		if (q.context) renderContextLines(q.context);
 		lines.push("");
@@ -201,22 +191,17 @@ export function renderQuestionnaireDialog(input: QuestionnaireRenderInput, width
 			renderOptions();
 			lines.push("");
 		}
-		add(theme.fg("muted", " Your answer:"));
-		for (const line of editor.render(safeWidth - 2)) add(` ${line}`);
-		lines.push("");
-		add(theme.fg("dim", ` Enter to submit • ${controls.editorCancelHint()} to cancel`));
-	} else if (currentTab === questions.length) {
-		add(theme.fg("accent", theme.bold(" Ready to submit")));
-		protectedCount = lines.length;
-		lines.push("");
+		add(theme.fg("muted", "Your answer:"));
+		for (const line of editor.render(inner)) add(line);
+	} else if (onSubmitTab) {
 		for (const question of questions) {
 			const answer = answers.get(question.id);
-			add(`${theme.fg("muted", ` ${question.id}: `)}${answer ? theme.fg("text", `${answer.wasCustom ? "(wrote) " : ""}${answer.answer}`) : theme.fg("warning", "(unanswered)")}`);
+			add(`${theme.fg("muted", `${question.id}: `)}${answer ? theme.fg("text", `${answer.wasCustom ? "(wrote) " : ""}${oneLine(answer.answer)}`) : theme.fg("warning", "(unanswered)")}`);
 		}
 		lines.push("");
-		add(allAnswered() ? theme.fg("success", ` Press ${controls.hint("confirm")} to submit`) : theme.fg("warning", ` Unanswered: ${questions.filter((qq) => !answers.has(qq.id)).map((qq) => qq.id).join(", ")}`));
+		add(allAnswered() ? theme.fg("success", `Press ${controls.hint("confirm")} to submit`) : theme.fg("warning", `Unanswered: ${questions.filter((qq) => !answers.has(qq.id)).map((qq) => qq.id).join(", ")}`));
 	} else if (q) {
-		addWrapped(theme.fg("text", ` ${q.question}`));
+		addWrapped(theme.fg("text", q.question));
 		frame.questionBlockEnd = lines.length;
 		protectedCount = lines.length;
 		if (q.context) renderContextLines(q.context);
@@ -225,29 +210,25 @@ export function renderQuestionnaireDialog(input: QuestionnaireRenderInput, width
 			const circle = auditorEnabled ? "" : "";
 			const label = auditorEnabled ? "Auditor enabled" : "Auditor disabled";
 			const color = auditorEnabled ? "success" : "warning";
-			add(theme.fg(color, ` ${circle} ${label}`) + theme.fg("dim", `  (press '${controls.hint("toggleAuditor")}' to toggle)`));
-			lines.push("");
+			add(theme.fg(color, `${circle} ${label}`) + theme.fg("dim", `  (press '${controls.hint("toggleAuditor")}' to toggle)`));
 		}
 		const existing = answers.get(q.id);
-		if (existing) add(theme.fg("dim", ` Current: ${existing.wasCustom ? "(wrote) " : ""}${existing.answer}`));
+		if (existing) add(theme.fg("dim", `Current: ${existing.wasCustom ? "(wrote) " : ""}${oneLine(existing.answer)}`));
 		lines.push("");
 		if (opts.length > 0) renderOptions();
-		else add(theme.fg("muted", ` Press ${controls.hint("confirm")} to write your answer`));
+		else add(theme.fg("muted", `Press ${controls.hint("confirm")} to write your answer`));
 	}
 
-	lines.push("");
-	if (!inputMode) {
-		const auditorHint = auditorToggleInit ? ` • ${controls.hint("toggleAuditor")} toggle auditor` : "";
-		add(theme.fg("dim", isMulti ? ` ${controls.hint("next")}/${controls.hint("previous")} navigate • ${controls.navigationHint()} select • ${controls.hint("confirm")} confirm • ${controls.hint("cancel")} cancel` + auditorHint : ` ${controls.navigationHint()} navigate • ${controls.hint("confirm")} select • ${controls.hint("cancel")} cancel` + auditorHint));
-	}
-	add(theme.fg("accent", "─".repeat(safeWidth)));
-	// Safety net: ensure no returned line exceeds the terminal width
-	for (let i = 0; i < lines.length; i++) {
-		const line = lines[i];
-		if (line && visibleWidth(line) > safeWidth) {
-			lines[i] = truncateToWidth(line, safeWidth);
-		}
-	}
+	const hints = inputMode
+		? ["Enter submit", `${controls.editorCancelHint()} cancel`]
+		: [
+			`${controls.navigationHint()} select`,
+			`${controls.hint("confirm")} confirm`,
+			...(isMulti ? [`${controls.hint("next")}/${controls.hint("previous")} switch question`] : []),
+			...(auditorToggleInit ? [`${controls.hint("toggleAuditor")} toggle auditor`] : []),
+			`${controls.hint("cancel")} cancel`,
+		];
+	lines.push(theme.fg("dim", boxHints(hints, width)));
 	// Churn guard: bound to the terminal height (see factory top) so the
 	// opened frame never exceeds the screen. Never slice the question:
 	// keep the protected head, then spend the rest of the budget on the
@@ -258,7 +239,7 @@ export function renderQuestionnaireDialog(input: QuestionnaireRenderInput, width
 	// objective-box middle is sacrificed there because the full objective
 	// is always in the scrollable transcript presentation (renderCall).
 	if (maxDialogLines !== undefined && lines.length > maxDialogLines) {
-		const proposalSegments = !inputMode && currentTab !== questions.length && !!q && q.context
+		const proposalSegments = !inputMode && !onSubmitTab && !!q && q.context
 			? findProposalPresentationSegments(lines, frame.optionsStartIndex)
 			: null;
 		if (proposalSegments) {
@@ -266,7 +247,7 @@ export function renderQuestionnaireDialog(input: QuestionnaireRenderInput, width
 			// auditor + options within the bound; the objective-box middle
 			// stays in the scrollback presentation).
 			lines = fitDialogLines(lines, maxDialogLines, protectedCount, proposalSegments);
-		} else if (!inputMode && currentTab !== questions.length && frame.questionBlockEnd >= 0) {
+		} else if (!inputMode && !onSubmitTab && frame.questionBlockEnd >= 0) {
 			// Plain select-mode question tab: all options in frame;
 			// question/context yields first (it stays in the transcript).
 			const fitted = fitOptionsInFrame(lines, maxDialogLines, frame.questionBlockEnd, frame.optionsStartIndex, frame.optionRanges[frame.optionRanges.length - 1]?.[1] ?? -1);
@@ -292,5 +273,9 @@ export function renderQuestionnaireDialog(input: QuestionnaireRenderInput, width
 			}
 		}
 	}
-	return lines;
+	return [
+		boxEdge(["╭", "╮"], lines[0]!, width, theme, "borderAccent"),
+		...lines.slice(1, -1).map((line) => boxRow(line, width, theme, "borderAccent")),
+		boxEdge(["╰", "╯"], lines.at(-1)!, width, theme, "borderAccent"),
+	];
 }

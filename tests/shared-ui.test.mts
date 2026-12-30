@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import test from "node:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import {
+  boxEdge,
   boxHints,
   boxTitle,
   ellipsize,
@@ -50,6 +51,14 @@ test("boxes fit every width and plain output carries no color", () => {
     strip(renderBox(sections(colorTheme), "✿", 30, colorTheme, "border")).filter((line) => line.startsWith("├")),
     ["├─ ✧ Second ─────────────────┤"],
   );
+});
+
+test("a border badge stays at the right end and gives way to the label", () => {
+  const edge = (width: number) => boxEdge(["╭", "╮"], "A long title", width, PLAIN_THEME, "border", "3/4");
+  assert.equal(edge(30), "╭─ A long title ─────── 3/4 ─╮");
+  assert.match(strip([edge(22)])[0]!, /^╭─ A long ti… ─ 3\/4 ─╮$/);
+  assert.doesNotMatch(edge(18), /3\/4/);
+  assertBoxFits((width) => renderBox([{ label: "計画 title", rows: [], badge: "3/4" }], "✿", width, colorTheme, "border"));
 });
 
 test("each status has its own icon", () => {

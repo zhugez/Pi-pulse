@@ -1,4 +1,4 @@
-import { Input, matchesKey, parseKey, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { Input, matchesKey, parseKey, visibleWidth } from "@earendil-works/pi-tui";
 import type { Component, TUI, KeyId } from "@earendil-works/pi-tui";
 import type { ExtensionContext, Theme, KeybindingsManager } from "@earendil-works/pi-coding-agent";
 import {
@@ -10,7 +10,8 @@ import {
 	type GoalSettings, type SettingsSnapshot, type SettingsScope, type SettingsMutation,
 } from "../goal-settings.ts";
 import type { GoalCore } from "../goal-state.ts";
-import { truncateToWidth } from "./text-cache.ts";
+import { BOX_PADDING, boxHints, boxTitle, CHARM, ellipsize, renderBox, wrapLimited } from "../../shared/ui/index.ts";
+import { SELECTED_MARK } from "./dialog-scaffold.ts";
 import { TABS, commandControlsFingerprint, rowsFor, type Row, type Tab } from "./goal-controls-dialog/control-rows.ts";
 import { controlsMutationValidator, piKeyConflictProblems } from "./goal-controls-dialog/controls-validation.ts";
 export { commandControlsFingerprint };
@@ -208,76 +209,80 @@ export class GoalControlsDialog implements Component {
 		this.tui.requestRender();
 	}
 	render(width: number): string[] {
-		const inner = Math.max(10, Math.min(width - 2, 100));
+		const boxWidth = Math.min(width, 102);
+		const inner = boxWidth - BOX_PADDING;
 		const height = Math.max(12, Math.min(25, (this.tui.terminal.rows || 32) - 7));
 		const dim = (text: string) => this.theme.fg("dim", text);
 		const accent = (text: string) => this.theme.fg("accent", text);
-		const fit = (text: string) => truncateToWidth(text, inner - 2, "…");
-		const lines: string[] = [this.theme.bold("Goal controls") + dim(`  · ${this.scope === "project" ? "This project" : "All projects"}`),
-			TABS.map((tab, i) => i === this.tabIndex ? accent(this.theme.bold(`[${tab}]`)) : dim(` ${tab} `)).join("  ")];
+		const lines: string[] = [TABS.map((tab, i) => i === this.tabIndex ? accent(this.theme.bold(`[${tab}]`)) : dim(` ${tab} `)).join("  ")];
 		const help: string[] = [];
-		let source = "";
-		const footer = this.view === "list" ? [inner < 50 ? "↑↓/PgUp/PgDn move · Enter edit" : "↑↓/PgUp/PgDn move · Home/End ends · Enter edit", "Tab tabs · Ctrl+S scope · Esc back",
-			...(this.pending() ? ["reload" in this.ctx ? "Ctrl+R apply saved commands when idle" : "/reload applies command changes"] : [])]
-			: [(this.view === "input" || this.view === "key-preview") ? "Enter save · Esc cancel" : this.view === "capture" ? "Press a key · Esc cancel" : "↑↓ move · Enter select · Esc back"];
-		const messageLines = (message: string, list: boolean) => wrapTextWithAnsi(message, inner - 2).slice(0, Math.max(1, Math.min(3, height - footer.length - (list ? 8 : 9))));
+		let position = "";
+		// Narrow boxes drop hints from the end, except the last one.
+		const hints = this.view === "list" ? ["↑↓ move", "Enter edit", "Tab tabs", "Ctrl+S scope", "PgUp/PgDn page", "Home/End ends", "Esc back"]
+			: this.view === "input" || this.view === "key-preview" ? ["Enter save", "Esc cancel"]
+				: this.view === "capture" ? ["Press a key", "Esc cancel"] : ["↑↓ move", "Enter select", "Esc back"];
+		const reloadHint = this.view === "list" && this.pending() ? ["reload" in this.ctx ? "Ctrl+R apply saved commands when idle" : "/reload applies command changes"] : [];
+		const messageRows = () => wrapLimited(this.error || [this.notice, ...help].filter(Boolean).join(" "), inner, 3);
+		// Rows left for the body: the box takes two borders and the edge above the message.
+		const bodyLimit = () => height - 3 - messageRows().length - reloadHint.length;
 		if (this.view === "list") {
 			const rows = this.rows();
 			const selected = Math.max(0, Math.min(this.selection[this.tabIndex]!, rows.length - 1));
 			this.selection[this.tabIndex] = selected;
-			lines.push(dim(`Search: ${this.query.getValue() || "type to filter"}`));
+			lines.push(`${this.theme.fg("borderAccent", CHARM.sparkle)} ${accent("Search")} ${this.query.getValue() || dim("type to filter")}`);
 			const row = rows[selected];
 			if (row) help.push(row.kind === "order" ? PAUSE_ORDERS.find(order => order.id === this.setting(row))!.help : row.help);
 			if (this.tab === "Pausing") help.push(`Pause key: ${formatGoalKeybinding(this.snapshot.value.keybindings?.pause ?? "escape")}. ${this.core.interruption.isHeld() ? "Turn is stopped; waiting for you." : ""}`);
-			const capacity = Math.max(1, height - 8 - footer.length - messageLines(this.error || [this.notice, ...help].filter(Boolean).join(" "), true).length);
+			const capacity = bodyLimit() - lines.length;
 			this.pageSize = capacity;
 			const start = Math.max(0, Math.min(selected - Math.floor(capacity / 2), rows.length - capacity));
 			const labelWidth = Math.min(39, Math.max(15, Math.floor(inner * .48)));
 			for (const [index, row] of rows.slice(start, start + capacity).entries()) {
 				const active = start + index === selected;
-				const label = truncateToWidth(row.label, labelWidth, "…");
+				const mark = active ? SELECTED_MARK : " ";
+				const label = ellipsize(row.label, labelWidth);
 				const value = this.display(row, this.setting(row));
-				const content = row.kind === "reset" ? `${active ? "" : " "} ${row.label}` : `${active ? "" : " "} ${label}${" ".repeat(Math.max(1, labelWidth - visibleWidth(label) + 1))}${value}`;
-				lines.push(active ? accent(fit(content)) : fit(content));
+				const content = row.kind === "reset" ? `${mark} ${row.label}` : `${mark} ${label}${" ".repeat(labelWidth - visibleWidth(label) + 1)}${value}`;
+				lines.push(active ? accent(content) : content);
 			}
 			if (!rows.length) lines.push(dim("No matching controls."));
-			while (lines.length < 3 + capacity) lines.push("");
+			while (lines.length < 2 + capacity) lines.push("");
 			const origin = row ? ({ project: "This project", global: "All projects", default: "Default" }[this.source(row)] ?? "") : "";
-			source = rows.length ? `${selected + 1}/${rows.length}${origin ? ` · Source: ${origin}` : ""}${this.scope === "global" && row && valueAtPath(this.snapshot.project.layer, row.path) !== undefined ? " · overridden here" : ""}` : "";
+			position = rows.length ? `${selected + 1}/${rows.length}${origin ? ` · Source: ${origin}` : ""}${this.scope === "global" && row && valueAtPath(this.snapshot.project.layer, row.path) !== undefined ? " · overridden here" : ""}` : "";
 		} else {
 			lines.push(accent(this.theme.bold(this.row!.label)));
 			help.push(this.row!.help);
 			if (this.view === "actions") {
 				lines.push(dim(`${this.actionIndex + 1}/${this.options().length} · Current: ${this.display(this.row!, this.setting(this.row!))}`));
-				this.options().forEach((option, i) => lines.push(i === this.actionIndex ? accent(` ${option}`) : `  ${option}`));
+				this.options().forEach((option, i) => lines.push(i === this.actionIndex ? accent(`${SELECTED_MARK} ${option}`) : `  ${option}`));
 				help.splice(0, help.length, this.optionHelp());
 			} else if (this.view === "input") {
 				lines.push(dim(this.row!.kind === "commands" ? "Command paths, separated by commas:" : "Pi key names, separated by commas:"));
-				lines.push(...this.editor.render(inner - 2));
+				lines.push(...this.editor.render(Math.max(1, inner)));
 				help.unshift(this.row!.kind === "commands" ? "First path is preferred; additional paths are aliases. Example: /goal-tweak, /goal edit." : this.editor.getValue().startsWith("[") ? 'JSON key list keeps comma keys intact. Example: ["ctrl+,", "f6"].' : "Example: ctrl+alt+p, f6. Use Disable to leave this action unbound.");
 			} else if (this.view === "capture") {
 				lines.push("", accent("Press the key you want to use…"));
 				help.unshift("Esc cancels. To bind Escape, use Edit key names.");
 			} else {
-				lines.push("", accent(this.theme.bold(formatGoalKeybinding(this.recorded))), "", "Enter to save · Esc to cancel");
+				lines.push("", accent(this.theme.bold(formatGoalKeybinding(this.recorded))));
 			}
 		}
-		const message = this.error || [this.notice, ...help].filter(Boolean).join(" ");
-		const wrapped = messageLines(message, this.view === "list");
 		// Keep the selected action, validation message and navigation visible.
-		const bodyLimit = height - wrapped.length - footer.length - 3 - (this.view === "list" ? 1 : 0);
-		if (lines.length > bodyLimit) {
+		const limit = bodyLimit();
+		if (lines.length > limit) {
 			if (this.view === "actions") {
-				const head = lines.slice(0, Math.min(4, bodyLimit - 1));
-				const capacity = Math.max(1, bodyLimit - head.length);
-				const start = Math.max(4, 4 + this.actionIndex - capacity + 1);
+				const head = lines.slice(0, 3);
+				const capacity = limit - head.length;
+				const start = Math.max(3, 3 + this.actionIndex - capacity + 1);
 				lines.splice(0, lines.length, ...head, ...lines.slice(start, start + capacity));
-			} else lines.splice(bodyLimit);
+			} else lines.splice(limit);
 		}
-		if (this.view === "list") lines.push(dim(source));
-		lines.push(dim("─".repeat(inner - 2)), ...wrapped.map(line => this.error ? this.theme.fg("error", line) : dim(line)), ...footer.map(dim));
-		const border = (text: string) => accent("│") + " " + fit(text) + " ".repeat(Math.max(0, inner - 1 - visibleWidth(fit(text)))) + accent("│");
-		return [accent(`┌${"─".repeat(inner)}┐`), ...lines.map(border), accent(`└${"─".repeat(inner)}┘`)];
+		const title = boxTitle(CHARM.heart, "Goal controls", this.theme) + dim(` · ${this.scope === "project" ? "This project" : "All projects"}`);
+		const about = this.error ? boxTitle(CHARM.sparkle, "Problem", this.theme, "error") : boxTitle(CHARM.sparkle, "About", this.theme);
+		return renderBox([
+			{ label: title, rows: lines },
+			{ label: about, badge: position && dim(position), rows: [...messageRows().map(row => this.error ? this.theme.fg("error", row) : dim(row)), ...reloadHint.map(hint => this.theme.fg("warning", hint))] },
+		], dim(boxHints(hints, boxWidth)), boxWidth, this.theme, "borderAccent");
 	}
 }
 

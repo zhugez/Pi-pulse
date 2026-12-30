@@ -87,7 +87,7 @@ const hiddenThinkingLabel = (theme: ThinkingTheme): Component => {
 
   return {
     invalidate: noop,
-    render: () => [label],
+    render: (width) => [truncateToWidth(label, width, "")],
   };
 };
 

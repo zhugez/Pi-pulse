@@ -1,6 +1,13 @@
-import { Input, truncateToWidth } from "@earendil-works/pi-tui";
+import { Input, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { Component, Focusable } from "@earendil-works/pi-tui";
 
+import {
+  BOX_PADDING,
+  boxHints,
+  boxTitle,
+  CHARM,
+  renderBox,
+} from "../../../shared/ui/index.ts";
 import type { TextSettingSubmenuOptions } from "./types.ts";
 
 /** Small inline editor used by SettingsList for the two free-form settings. */
@@ -46,23 +53,25 @@ export class TextSettingSubmenu implements Component, Focusable {
 
   render(width: number): string[] {
     const { theme } = this.options;
-    const input = this.input.render(Math.max(10, width - 4))[0] || "";
+    const inner = Math.max(1, width - BOX_PADDING);
 
-    const lines = [
-      theme.fg("accent", theme.bold(`  ${this.options.title}`)),
+    const rows = [
+      ...wrapTextWithAnsi(theme.fg("muted", this.options.description), inner),
       "",
-      theme.fg("muted", `  ${this.options.description}`),
-      "",
-      `  ${input}`,
+      this.input.render(inner)[0] ?? "",
     ];
 
     if (this.error) {
-      lines.push(theme.fg("error", `  ${this.error}`));
+      rows.push(...wrapTextWithAnsi(theme.fg("error", this.error), inner));
     }
 
-    lines.push("", theme.fg("dim", "  Enter: apply · Esc: cancel"));
-
-    return lines.map((line) => truncateToWidth(line, width));
+    return renderBox(
+      [{ label: boxTitle(CHARM.heart, this.options.title, theme), rows }],
+      theme.fg("dim", boxHints(["enter apply", "esc cancel"], width)),
+      width,
+      theme,
+      "borderAccent"
+    );
   }
 
   handleInput(keyData: string): void {

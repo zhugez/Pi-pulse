@@ -1,4 +1,5 @@
 import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { boxTitle, CHARM, renderStatusBox, type PanelTheme } from "../shared/ui/index.ts";
 import { ctp, isColorTheme } from "./labels.ts";
 import type { CtpColor } from "./labels.ts";
 
@@ -70,6 +71,19 @@ export function renderModelHealth(
 export interface SessionTelemetry {
 	compact?: { tokens: number | null; limit: number; contextWindow: number };
 	fast?: "on" | "off" | "n/a";
+}
+
+/** The dock widget: one charm-marked line when everything fits on it, otherwise a box. */
+export function renderTelemetryDock(
+	health: ReadonlyMap<string, ModelHealth>,
+	theme: PanelTheme,
+	width: number,
+	telemetry: SessionTelemetry,
+): string[] {
+	const rowsAt = (inner: number) => renderModelHealth(health, theme, inner, telemetry);
+	const rows = rowsAt(width - 2);
+	if (rows.length === 1) return [`${theme.fg("borderAccent", CHARM.flower)} ${rows[0]}`];
+	return renderStatusBox(boxTitle(CHARM.flower, "telemetry", theme), rowsAt, width, theme);
 }
 
 export function renderSessionTelemetry(
