@@ -47,7 +47,14 @@ type TrackedPlanEntry = {
   status: string;
 };
 
-function statusIcon(status: string): [icon: string, color: ThemeColor] {
+type PanelSection = {
+  title: string;
+  stats: string;
+  charm: string;
+  rows: string[];
+};
+
+function statusIcon(status: string, theme: PanelTheme): [icon: string, color: ThemeColor] {
   switch (status.toLowerCase()) {
     case "completed":
     case "done":
@@ -58,7 +65,7 @@ function statusIcon(status: string): [icon: string, color: ThemeColor] {
       return ["✗", "error"];
     case "in_progress":
     case "running":
-      return ["●", "accent"];
+      return [theme === PLAIN_THEME ? "●" : "✿", "accent"];
     default:
       return ["○", "dim"];
   }
@@ -104,9 +111,9 @@ function wrapLimited(text: string, width: number, maxLines: number): string[] {
 }
 
 function renderToolRow(tool: TrackedTool, width: number, theme: PanelTheme): string {
-  const [icon, color] = statusIcon(tool.status);
-  const prefix = `  ${theme.fg(color, icon)} `;
-  const available = width - 4;
+  const [icon, color] = statusIcon(tool.status, theme);
+  const prefix = `${theme.fg(color, icon)} `;
+  const available = width - 2;
   const location = tool.location;
   // agy titles file tools "File <path>"; repeating the path would only crowd the row.
   if (!location || tool.title.includes(basename(location).replace(/:\d+$/, ""))) {
@@ -118,39 +125,93 @@ function renderToolRow(tool: TrackedTool, width: number, theme: PanelTheme): str
   return `${prefix}${title}  ${theme.fg("dim", shownLocation)}`;
 }
 
-function renderPanel(
+function panelSections(
   plan: readonly TrackedPlanEntry[],
   tools: readonly TrackedTool[],
   width: number,
   theme: PanelTheme,
-): string[] {
-  const header = (title: string, stats: string) =>
-    theme.fg("accent", theme.bold(title)) + theme.fg("dim", ` · ${stats}`);
-  const lines: string[] = [];
+): PanelSection[] {
+  const sections: PanelSection[] = [];
 
   if (plan.length > 0) {
-    const done = plan.filter((entry) => statusIcon(entry.status)[0] === "✓").length;
-    lines.push(header("Antigravity ACP plan", `${done}/${plan.length} done`));
-    for (const entry of plan.slice(0, MAX_VISIBLE_PLAN)) {
-      const [icon, color] = statusIcon(entry.status);
-      lines.push(`  ${theme.fg(color, icon)} ${ellipsize(entry.content, width - 4)}`);
-    }
+    const done = plan.filter((entry) => statusIcon(entry.status, theme)[0] === "✓").length;
+    sections.push({
+      title: "Antigravity ACP plan",
+      stats: `${done}/${plan.length} done`,
+      charm: "♡",
+      rows: plan.slice(0, MAX_VISIBLE_PLAN).map((entry) => {
+        const [icon, color] = statusIcon(entry.status, theme);
+        return `${theme.fg(color, icon)} ${ellipsize(entry.content, width - 2)}`;
+      }),
+    });
   }
 
   if (tools.length > 0) {
     const active = tools.filter(isActive).length;
     const count = `${tools.length} tool${tools.length === 1 ? "" : "s"}`;
-    lines.push(header("Antigravity ACP", active > 0 ? `${count} · ${active} running` : count));
-    for (const tool of tools.slice(-MAX_VISIBLE_TOOLS)) {
-      lines.push(renderToolRow(tool, width, theme));
-    }
+    sections.push({
+      title: "Antigravity ACP",
+      stats: active > 0 ? `${count} · ${active} running` : count,
+      charm: "✧",
+      rows: tools.slice(-MAX_VISIBLE_TOOLS).map((tool) => renderToolRow(tool, width, theme)),
+    });
   }
-  return lines;
+  return sections;
 }
 
-/** Indent by one column, like Pi's own widgets, and clamp to the terminal width. */
-function fitLines(lines: string[], width: number): string[] {
-  return lines.map((line) => truncateToWidth(` ${line}`, width, "…"));
+function renderPlainPanel(
+  plan: readonly TrackedPlanEntry[],
+  tools: readonly TrackedTool[],
+): string[] {
+  return panelSections(plan, tools, PLAIN_PANEL_WIDTH - 2, PLAIN_THEME).flatMap((section) => [
+    `${section.title} · ${section.stats}`,
+    ...section.rows.map((row) => `  ${row}`),
+  ]);
+}
+
+/** Columns a box takes from each content row: a border and a space on both sides. */
+const BOX_PADDING = 4;
+
+function boxTitle(charm: string, title: string, theme: PanelTheme): string {
+  return `${theme.fg("borderAccent", charm)} ${theme.fg("accent", theme.bold(title))}`;
+}
+
+/** Horizontal box border with a label set into it, e.g. `╭─ label ────╮`. */
+function boxEdge(
+  [left, right]: readonly [string, string],
+  label: string,
+  width: number,
+  theme: PanelTheme,
+  color: ThemeColor,
+): string {
+  const shown = truncateToWidth(label, width - 6, "…");
+  const fill = "─".repeat(Math.max(0, width - 5 - visibleWidth(shown)));
+  const line = `${theme.fg(color, `${left}─`)} ${shown} ${theme.fg(color, fill + right)}`;
+  return truncateToWidth(line, width, "");
+}
+
+function boxRow(row: string, width: number, theme: PanelTheme, color: ThemeColor): string {
+  const side = theme.fg(color, "│");
+  const content = truncateToWidth(row, width - BOX_PADDING, "…", true);
+  return truncateToWidth(`${side} ${content} ${side}`, width, "");
+}
+
+function renderBoxedPanel(
+  plan: readonly TrackedPlanEntry[],
+  tools: readonly TrackedTool[],
+  width: number,
+  theme: PanelTheme,
+): string[] {
+  const color = "borderMuted";
+  const lines = panelSections(plan, tools, width - BOX_PADDING, theme).flatMap((section, index) => {
+    const label =
+      boxTitle(section.charm, section.title, theme) + theme.fg("dim", ` · ${section.stats}`);
+    return [
+      boxEdge(index === 0 ? ["╭", "╮"] : ["├", "┤"], label, width, theme, color),
+      ...section.rows.map((row) => boxRow(row, width, theme, color)),
+    ];
+  });
+  return [...lines, boxEdge(["╰", "╯"], theme.fg("borderAccent", "✿"), width, theme, color)];
 }
 
 type PermissionPrompt = {
@@ -175,14 +236,11 @@ class PermissionDialog implements Component {
 
   render(width: number): string[] {
     const { theme, prompt } = this;
-    const inner = width - 2;
-    const rule = theme.fg("border", "─".repeat(Math.max(0, width)));
+    const inner = width - BOX_PADDING;
+    const color = "borderAccent";
     const key = (id: Parameters<KeybindingsManager["getKeys"]>[0]) =>
       this.keybindings.getKeys(id)[0] ?? "unbound";
-    const body = [
-      theme.fg("accent", theme.bold("Antigravity ACP permission")),
-      ...wrapLimited(prompt.title, inner, 2),
-    ];
+    const body = wrapLimited(prompt.title, inner, 2);
     if (prompt.location) {
       body.push(theme.fg("muted", ellipsize(prompt.location, inner, PATH_HEAD_SHARE)));
     }
@@ -195,8 +253,11 @@ class PermissionDialog implements Component {
       body.push(index === this.selected ? theme.fg("accent", `→ ${label}`) : `  ${label}`);
     });
     const hint = `${key("tui.select.up")}/${key("tui.select.down")} move · ${key("tui.select.confirm")} select · ${key("tui.select.cancel")} cancel`;
-    body.push("", theme.fg("dim", ellipsize(hint, inner)));
-    return [rule, ...fitLines(body, width), rule];
+    return [
+      boxEdge(["╭", "╮"], boxTitle("♡", "Antigravity ACP permission", theme), width, theme, color),
+      ...body.map((row) => boxRow(row, width, theme, color)),
+      boxEdge(["╰", "╯"], theme.fg("dim", hint), width, theme, color),
+    ];
   }
 
   handleInput(data: string): void {
@@ -408,7 +469,7 @@ export class AcpUiBridge {
   private setWorkingMessage(message: string): void {
     if (!this.ctx?.hasUI) return;
     try {
-      this.ctx.ui.setWorkingMessage(message);
+      this.ctx.ui.setWorkingMessage(this.ctx.mode === "tui" ? `✿ ${message}` : message);
     } catch {
       // UI may be detached during shutdown.
     }
@@ -436,18 +497,14 @@ export class AcpUiBridge {
         this.ctx.ui.setWidget(
           WIDGET_KEY,
           (_tui, theme) => ({
-            render: (width) => fitLines(renderPanel(plan, tools, width - 2, theme), width),
+            render: (width) => renderBoxedPanel(plan, tools, width, theme),
             invalidate() {},
           }),
           placement,
         );
       } else {
         // RPC hosts drop component factories, so they get plain lines.
-        this.ctx.ui.setWidget(
-          WIDGET_KEY,
-          renderPanel(plan, tools, PLAIN_PANEL_WIDTH, PLAIN_THEME),
-          placement,
-        );
+        this.ctx.ui.setWidget(WIDGET_KEY, renderPlainPanel(plan, tools), placement);
       }
     } catch {
       // ignore

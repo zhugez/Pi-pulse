@@ -12,21 +12,29 @@ import {
 import { AcpUiBridge } from "../extensions/antigravity/acp/index.ts";
 
 type Widget = string[] | ((tui: unknown, theme: unknown) => Component) | undefined;
+/** Border and padding of one 80-column box row. */
+const row = (text: string) => `│ ${text.padEnd(76)} │`;
 const theme = {
   fg: (color: string, text: string) => `\x1b[3${color.length % 8}m${text}\x1b[39m`,
   bold: (text: string) => `\x1b[1m${text}\x1b[22m`,
 };
-const WIDTHS = [1, 2, 5, 12, 20, 40, 79, 120, 200];
 const UP = "\x1b[A";
 const DOWN = "\x1b[B";
 const ENTER = "\r";
 const ESCAPE = "\x1b";
 
 function assertFits(component: Component): void {
-  for (const width of WIDTHS) {
-    for (const line of component.render(width)) {
+  const height = component.render(200).length;
+  for (let width = 1; width <= 200; width++) {
+    const lines = component.render(width);
+    assert.ok(lines.length >= height, `width ${width} drops lines`);
+    for (const line of lines) {
       assert.ok(visibleWidth(line) <= width, `width ${width}: ${JSON.stringify(line)}`);
       assert.ok(!line.includes("\n"));
+      if (width >= 5) {
+        assert.equal(visibleWidth(line), width, `width ${width}: box edges line up`);
+        assert.match(strip(line), /^[╭├│╰].*[╮┤│╯]$/);
+      }
     }
   }
 }
@@ -83,14 +91,16 @@ const LONG_COMMAND = `python3 -c "${"print(1); ".repeat(60)}" && echo 完了`;
   assertFits(panel());
 
   const lines = panel().render(80).map((line) => strip(line));
-  assert.equal(lines[0], " Antigravity ACP plan · 1/6 done");
-  assert.equal(lines[5], " Antigravity ACP · 12 tools · 1 running");
-  assert.equal(lines.length, 1 + 4 + 1 + 6, "at most four plan entries and six tools");
-  assert.match(lines[8], /✓ File ~?.*….*wdt_functions\.php$/, "path is named once and keeps its file name");
-  assert.match(lines[9], /✗ Read {2}~\/patch.*….*wdt_functions\.php:7$/);
-  assert.equal(lines[10], "   ✓ Edit  src/a.ts");
-  assert.match(lines[11], /● python3 .*…$/);
-  assert.ok(visibleWidth(working.at(-1) ?? "") <= "Antigravity ACP: ".length + 40);
+  assert.match(lines[0], /^╭─ ♡ Antigravity ACP plan · 1\/6 done ─+╮$/);
+  assert.match(lines[5], /^├─ ✧ Antigravity ACP · 12 tools · 1 running ─+┤$/);
+  assert.match(lines[12], /^╰─ ✿ ─+╯$/);
+  assert.equal(lines.length, 1 + 4 + 1 + 6 + 1, "at most four plan entries and six tools");
+  assert.match(lines[8], /✓ File ~?.*….*wdt_functions\.php │$/, "path is named once and keeps its file name");
+  assert.match(lines[9], /✗ Read {2}~\/patch.*….*wdt_functions\.php:7 │$/);
+  assert.equal(lines[10], row("✓ Edit  src/a.ts"));
+  assert.match(lines[11], /^│ ✿ python3 .*… +│$/);
+  assert.ok(visibleWidth(working.at(-1) ?? "") <= "✿ Antigravity ACP: ".length + 40);
+  assert.match(working.at(-1) ?? "", /^✿ Antigravity ACP: python3 /);
 
   ui.clearTurn();
   assert.equal(widgets.at(-1), undefined);
@@ -100,11 +110,14 @@ const LONG_COMMAND = `python3 -c "${"print(1); ".repeat(60)}" && echo 完了`;
 
 // --- RPC hosts get plain, bounded lines ---
 {
-  const { ui, widgets } = setup("rpc");
+  const { ui, widgets, working } = setup("rpc");
   ui.onToolCall({ toolCallId: "read", title: "Read\x1b[31m", locations: [{ path: LONG_PATH }] });
   const lines = widgets.at(-1);
   assert.ok(Array.isArray(lines));
   assert.ok(lines.every((line) => visibleWidth(line) <= 78 && !line.includes("\x1b")));
+  assert.equal(lines[0], "Antigravity ACP · 1 tool · 1 running");
+  assert.match(lines[1], /^ {2}● Read \[31m {2}~\/patch.*wdt_functions\.php$/);
+  assert.equal(working.at(-1), "Antigravity ACP: Read [31m");
 }
 
 // --- Permission dialog ---
@@ -139,10 +152,13 @@ for (const [keys, expected] of [
   assert.ok(dialog);
   assertFits(dialog);
   const lines = dialog.render(80).map((line) => strip(line));
-  assert.match(lines[3], /^ ~\/patch.*….*wdt_functions\.php$/);
-  assert.match(lines[5], /… \+\d+ lines$/, "a shortened command says how much is hidden");
-  assert.equal(lines[7], " → Allow");
-  assert.equal(lines.length, 13);
+  assert.match(lines[0], /^╭─ ♡ Antigravity ACP permission ─+╮$/);
+  assert.match(lines[2], /^│ ~\/patch.*….*wdt_functions\.php │$/);
+  assert.match(lines[4], /… \+\d+ lines +│$/, "a shortened command says how much is hidden");
+  assert.equal(lines[6], row("→ Allow"));
+  assert.equal(lines[8], row("  Deny"));
+  assert.match(lines[9], /^╰─ up\/down move · enter select · escape cancel ─+╯$/);
+  assert.equal(lines.length, 10);
   controller.abort();
   assert.deepEqual(await pending, cancelled);
   assert.equal(getEventListeners(controller.signal, "abort").length, 0);
