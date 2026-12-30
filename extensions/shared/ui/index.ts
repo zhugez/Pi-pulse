@@ -9,6 +9,20 @@ export const PLAIN_THEME: PanelTheme = { fg: (_color, text) => text, bold: (text
 
 export const CHARM = { flower: "✿", heart: "♡", sparkle: "✧" } as const;
 
+/** A breathing bloom for the streaming spinner: a charm swells from a dim speck to an accent flower and back. */
+export function charmSpinnerFrames(theme: PanelTheme): string[] {
+  return [
+    theme.fg("dim", "·"),
+    theme.fg("borderMuted", CHARM.sparkle),
+    theme.fg("borderAccent", CHARM.sparkle),
+    theme.fg("borderAccent", CHARM.flower),
+    theme.fg("accent", theme.bold(CHARM.flower)),
+    theme.fg("borderAccent", CHARM.flower),
+    theme.fg("borderAccent", CHARM.sparkle),
+    theme.fg("borderMuted", CHARM.sparkle),
+  ];
+}
+
 export function statusIcon(status: string, theme: PanelTheme): [icon: string, color: ThemeColor] {
   switch (status.toLowerCase()) {
     case "completed":

@@ -4,6 +4,7 @@
 
 ### Changed
 
+- UI: the streaming spinner is now a breathing bloom — a charm that swells from a dim speck to an accent flower and back — in your theme's colors, replacing the plain dot.
 - UI: the always-on panels — session footer, usage dock, goal, todo, the Antigravity live panel and the BTW side chat — now wear the accent border that the dialogs already use, so every Pi Pulse box reads as one set. Goal progress and budget show as a slim `━` gauge instead of block bars.
 
 - Antigravity Pool: the live `agy` tool and plan panel keeps each entry on one line at any terminal width, with colored status icons and long paths shortened around the file name. It sits in a rounded box with small flower, heart and sparkle accents in your theme's colors.

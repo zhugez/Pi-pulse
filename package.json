@@ -95,6 +95,7 @@
       "./extensions/btw/index.ts",
       "./extensions/subdir-context/index.ts",
       "./extensions/notify/index.ts",
+      "./extensions/working-charm.ts",
       "./extensions/advisor/extensions/index.ts",
       "./extensions/nomad/index.ts"
     ],
