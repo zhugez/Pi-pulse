@@ -176,72 +176,37 @@ test('Invar setup offer does not block RPC startup', () => {
   }
 });
 
-test('Antigravity Pool respects native logout and migrates only on command', () => {
-  const home = mkdtempSync(join(tmpdir(), 'pi-pulse-antigravity-upgrade-'));
+test('Antigravity loads through Pi, hides its models without agy, and keeps stored credentials', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pi-pulse-antigravity-'));
   try {
-    const dir = join(home, 'pi-profile');
-    mkdirSync(dir);
+    const agy = join(dir, 'agy');
+    writeFileSync(agy, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
     const path = join(dir, 'auth.json');
-    const legacy = { type: 'oauth', access: 'old-access', refresh: 'old-refresh', expires: Date.now() + 3600_000 };
-    const fresh = { ...legacy, access: 'new-access' };
-    const other = { type: 'api_key', key: 'unrelated-key' };
-    const writeAuth = (auth, prefix = '') => writeFileSync(path, prefix + JSON.stringify(auth), { mode: 0o600 });
-    const readAuth = () => JSON.parse(readFileSync(path, 'utf8'));
     const extension = fileURLToPath(new URL('../extensions/antigravity/index.ts', import.meta.url));
-    const runPi = (args, input) => {
-      const result = spawnSync(process.env.PI_BIN ?? 'pi', args, {
-        cwd: home,
-        env: {
-          ...process.env,
-          HOME: home,
-          USERPROFILE: home,
-          PI_CODING_AGENT_DIR: '~/pi-profile',
-          PI_AGENT_DIR: dir,
-          PI_OFFLINE: '1',
+    const listModels = (binary) => {
+      const result = spawnSync(
+        process.env.PI_BIN ?? 'pi',
+        ['--offline', '-ne', '-e', extension, '--list-models', 'antigravity-pool'],
+        {
+          cwd: dir,
+          env: { ...process.env, PI_CODING_AGENT_DIR: dir, PI_AGENT_DIR: dir, PI_OFFLINE: '1', ANTIGRAVITY_ACP_BIN: binary },
+          encoding: 'utf8',
+          timeout: 20_000,
         },
-        input,
-        encoding: 'utf8',
-        timeout: 20_000,
-      });
+      );
       assert.ifError(result.error);
       assert.equal(result.status, 0, result.stderr);
-      return result;
+      return result.stdout;
     };
+    assert.doesNotMatch(listModels(join(dir, 'missing')), /^antigravity-pool\s/m);
+    assert.match(listModels(agy), /^antigravity-pool\s+gemini-helium\s/m);
 
-    const listModels = () => runPi(['--offline', '-ne', '-e', extension, '--list-models', 'antigravity-pool']);
-    const migrate = () => {
-      const result = runPi(
-        ['--offline', '-ne', '-e', extension, '--mode', 'rpc', '--no-session'],
-        '{"id":"migration","type":"prompt","message":"/antigravity.migrate"}\n',
-      );
-      return result.stdout + result.stderr;
-    };
-
-    writeAuth({ antigravity: legacy, 'antigravity-pool': fresh, other });
-    runPi(['auth', 'logout', 'antigravity-pool']);
-    assert.doesNotMatch(listModels().stdout, /^antigravity-pool\s/m);
-    assert.deepEqual(readAuth(), { antigravity: legacy, other });
-
-    writeAuth({ antigravity: legacy, 'antigravity-pool': fresh, other });
-    const beforeCollision = readFileSync(path, 'utf8');
-    assert.match(migrate(), /Both Antigravity credential entries exist/);
-    assert.equal(readFileSync(path, 'utf8'), beforeCollision);
-
-    const accountsPath = join(dir, 'antigravity-accounts.json');
-    const linked = JSON.stringify({
-      version: 1,
-      activeAccountId: 'linked',
-      accounts: { linked: { refresh: 'linked-refresh' } },
-    });
-    writeFileSync(accountsPath, linked, { mode: 0o600 });
-    writeAuth({ antigravity: legacy, other }, '\uFEFF');
-    assert.match(migrate(), /Moved the legacy OAuth login to antigravity-pool/);
-    assert.deepEqual(readAuth(), { 'antigravity-pool': legacy, other });
-    assert.equal(readFileSync(accountsPath, 'utf8'), linked);
-    assert.equal(statSync(path).mode & 0o777, 0o600);
-    assert.match(listModels().stdout, /^antigravity-pool\s/m);
+    const auth = JSON.stringify({ 'antigravity-pool': { type: 'oauth', access: 'old', refresh: 'old-refresh', expires: 1 } });
+    writeFileSync(path, auth, { mode: 0o600 });
+    listModels(agy);
+    assert.equal(JSON.parse(readFileSync(path, 'utf8'))['antigravity-pool'].refresh, 'old-refresh');
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

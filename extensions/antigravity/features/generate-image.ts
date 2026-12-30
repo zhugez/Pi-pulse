@@ -1,37 +1,40 @@
 /**
- * Optional model-facing image tool.
- * Disable this extension resource in `pi config` to keep the Antigravity provider
- * and `/antigravity.image` without registering `generate_image`.
+ * Optional model-facing image generation tool routed strictly through official `agy acp`.
+ * Disable this extension resource in `pi config` (or set ANTIGRAVITY_NO_IMAGE_TOOL=1)
+ * to keep `/antigravity.image` without registering `generate_image`.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { StringEnum } from "../../shared/string-enum.ts";
 import { Type } from "typebox";
-import {
-  DEFAULT_IMAGE_MODEL,
-  generateAntigravityImage,
-  IMAGE_ASPECT_RATIOS,
-} from "../image/image.js";
-import { PROVIDER_ID } from '../models/models.js';
-import { isExtraToolEnabled } from "../utils/util.js";
+import { generateAcpImage, IMAGE_ASPECT_RATIOS } from "../acp/index.ts";
+import { extraToolExposure, isExtraToolEnabled, redactSecrets } from "../utils/index.ts";
 
 export default function (pi: ExtensionAPI): void {
   if (!isExtraToolEnabled("IMAGE")) return;
   pi.registerTool({
+    ...extraToolExposure(),
     name: "generate_image",
     label: "Generate image",
     description:
-      "Generate an image via Antigravity using the signed-in Google account. Saves under .pi/generated-images/ unless path is set.",
-    promptSnippet: "Generate images via Antigravity OAuth (Gemini image models)",
+      "Generate an image via official Antigravity ACP (`agy acp`), optionally guided by project-relative reference images. Saves under .pi/generated-images/ unless path is set.",
+    promptSnippet: "Generate images via official Antigravity ACP",
     promptGuidelines: [
       "Use generate_image when the user asks to create, draw, or generate an image.",
     ],
     parameters: Type.Object({
       prompt: Type.String({ description: "Image description." }),
-      aspectRatio: Type.Optional(StringEnum(IMAGE_ASPECT_RATIOS)),
-      model: Type.Optional(
-        Type.String({
-          description: `Image model id. Default: ${DEFAULT_IMAGE_MODEL}.`,
+      aspectRatio: Type.Optional(
+        Type.Unsafe<(typeof IMAGE_ASPECT_RATIOS)[number]>({
+          type: "string",
+          enum: [...IMAGE_ASPECT_RATIOS],
         }),
+      ),
+      referenceImages: Type.Optional(
+        Type.Array(
+          Type.String({
+            description: "Project-relative reference image path (PNG, JPEG, WebP, or GIF).",
+          }),
+          { description: "Optional reference images to guide generation." },
+        ),
       ),
       path: Type.Optional(
         Type.String({
@@ -40,35 +43,36 @@ export default function (pi: ExtensionAPI): void {
       ),
     }),
     async execute(_toolCallId, params, signal, onUpdate, ctx) {
-      const apiKey = await ctx.modelRegistry.getApiKeyForProvider(PROVIDER_ID);
-      if (!apiKey) {
-        throw new Error(`No Antigravity credentials. Run /login ${PROVIDER_ID} first.`);
-      }
-      onUpdate?.({ content: [{ type: "text", text: "Generating image…" }], details: {} });
-      const result = await generateAntigravityImage({
-        apiKey,
-        cwd: ctx.cwd,
-        prompt: params.prompt,
-        aspectRatio: params.aspectRatio,
-        model: params.model,
-        path: params.path,
-        signal,
+      onUpdate?.({
+        content: [{ type: "text", text: "Generating image via Antigravity ACP…" }],
+        details: {},
       });
-      const notes = result.text.join(" ").trim();
-      return {
-        content: [
-          {
-            type: "text" as const,
-            text: `Saved image to ${result.savedPaths.join(", ")}${notes ? `. ${notes}` : ""}`,
+      try {
+        const result = await generateAcpImage({
+          prompt: params.prompt,
+          cwd: ctx.cwd,
+          aspectRatio: params.aspectRatio,
+          path: params.path,
+          referenceImages: params.referenceImages,
+          signal,
+          onStatus: (status) => {
+            onUpdate?.({
+              content: [{ type: "text", text: `Antigravity ACP image: ${status}` }],
+              details: {},
+            });
           },
-          ...result.images.map((image) => ({
-            type: "image" as const,
-            data: image.data,
-            mimeType: image.mimeType,
-          })),
-        ],
-        details: { model: result.model, savedPaths: result.savedPaths },
-      };
+        });
+        return {
+          content: [
+            { type: "text", text: `Saved generated image to ${result.savedPath}` },
+            { type: "image", data: result.dataBase64, mimeType: result.mimeType },
+          ],
+          details: { savedPath: result.savedPath, mimeType: result.mimeType },
+        };
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        throw new Error(redactSecrets(msg), { cause: error });
+      }
     },
   });
 }

@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- Antigravity Pool: requests now go through the official `agy` CLI. Install `agy` and run `agy login`. Pi no longer signs in to Google or calls Google directly, because Google answered those requests with a generic 429 in our tests.
+- Antigravity Pool: one account at a time. `agy` owns the login, so `/antigravity.accounts`, account rotation, `/antigravity.migrate` and the `ANTIGRAVITY_BASE_URL`, `ANTIGRAVITY_TOKEN`, `ANTIGRAVITY_API_KEY`, `ANTIGRAVITY_PROJECT_ID` and `ANTIGRAVITY_USER_AGENT` variables are gone. Your saved credentials stay in place.
+- Antigravity Pool: remove models that `agy` does not list: Gemini 4 Argon, all Gemini 3.x and 2.5 models, Claude Opus 4.6, Claude Sonnet 4.6 and GPT-OSS 120B. Select another model if a saved setting uses one of these.
+
+### Added
+
+- Antigravity Pool: Gemini Helium and Gemini Neon, and the `xhigh` thinking level where `agy` offers it. The model list shows what your `agy` account can use.
+- Antigravity Pool: `/antigravity.acp` shows the `agy` session, changes its permission mode, runs `agy` slash commands, and resets the session or signs in.
+
+### Changed
+
+- Antigravity Pool: Pi still runs and shows its own tools. `agy` also has built-in tools; Pi asks you when `agy` requests permission for one, and refuses in headless runs.
+- `google_search` and `generate_image` run through `agy`. `generate_image` accepts reference images and no longer accepts `model`.
+- `/usage` reads the Antigravity quota from `agy usage`.
+
 ## [4.0.0] - 2026-12-23
 
 ### Breaking changes

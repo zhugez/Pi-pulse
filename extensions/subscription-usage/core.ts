@@ -1,10 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { getAgentDir, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createUsageCache } from "./cache.ts";
 import { Agent as UndiciAgent } from "undici";
-import { PROVIDER_ID as ANTIGRAVITY_POOL_ID } from '../antigravity/models/models.ts';
 import {
 	asRecord,
 	type UsageData,
@@ -54,16 +53,6 @@ export function readStoredCredential(providerId: string): StoredCredential | und
 	} catch {
 		return undefined;
 	}
-}
-
-export function readAntigravityCredential(): StoredCredential | undefined {
-  try {
-    const raw = fs.readFileSync(path.join(getAgentDir(), 'auth.json'), 'utf8');
-    const data = JSON.parse((raw || '{}').replace(/^\uFEFF/, '')) as Record<string, StoredCredential>;
-    return data?.[ANTIGRAVITY_POOL_ID];
-  } catch {
-    return undefined;
-  }
 }
 
 export const INTERVAL_MS = 5 * 60 * 1000; // idle refresh fallback

@@ -21,7 +21,7 @@ The collection combines Pi extensions, model providers, and workflow skills:
 - **Subscription usage** — provider quota, reset countdowns, and DeepSeek balance/peak pricing.
 - **Live throughput** — streaming decode speed, final token rate, TTFT, and input/cache details.
 - **Fast mode** — `/fast [on|off|toggle]` requests Fast processing for allowlisted OpenAI Responses models, including `xingchiapi/gpt-6.1-sol`, without an external `pi-fast` package.
-- **[Antigravity Pool](#antigravity-pool)** — Google OAuth, Gemini/Claude/GPT-OSS model routing, quota diagnostics, linked-account failover, and image generation.
+- **[Antigravity Pool](#antigravity-pool)** — Gemini and Claude models through the official `agy` CLI, with Pi tools, quota diagnostics, search, and image generation.
 - **Claude Code CLI provider** — use your Claude Pro/Max subscription from Pi coding agent via the local authenticated `claude` CLI with MCP tool bridge.
 - **ExoMind Second Brain** — persistent long-term memory runtime with hybrid graph recall, typed relations, and auto-capture across sessions.
 - **Gemini Web provider** — native zero-bridge access to Gemini Web with cookie rotation, slot routing, dynamic model discovery, and prompt-based tool calling.
@@ -302,31 +302,35 @@ Commands:
 
 ### Antigravity Pool
 
-Antigravity Pool is built into `pi-pulse`. For a new installation, sign in and select a model:
+Antigravity Pool runs models through Google's official Antigravity CLI. Install `agy`, sign in, and select a model:
 
 ```text
-/login antigravity-pool
-/model antigravity-pool/gemini-3.8-flash
+agy login
+/model antigravity-pool/gemini-helium
 ```
 
-Startup does not migrate credentials. To keep a legacy OAuth login, close older Pi processes. In the profile you want to upgrade, run `/antigravity.migrate` once. The command moves the `antigravity` entry to `antigravity-pool` in the private `auth.json`. If both entries exist, the command reports the conflict and leaves both unchanged. Linked accounts stay intact. Do not run the command after logout unless you intend to restore the retained legacy login.
+`agy` owns the login and the quota, so Pi uses one account at a time. The model list shows what that account can use. If `agy` is not installed, Pi hides these models.
 
-After migration, restart Pi and select a model under `antigravity-pool`. Update saved `antigravity/...` model patterns and overrides to use `antigravity-pool/...`.
+Pi runs its own tools and shows their results. `agy` reaches them through a server on `127.0.0.1` that requires a random token. `agy` also has built-in tools and its own settings: Pi asks you when `agy` requests permission, and refuses in headless runs. Set `ANTIGRAVITY_ACP_AUTO_APPROVE=1` to approve every request.
 
-To roll back, close Pi and restore the old extension. If the private `auth.json` has no `antigravity` entry, rename `antigravity-pool` to `antigravity`. Do not overwrite an existing `antigravity` entry.
+`agy` does not receive Pi's system prompt. Set `ANTIGRAVITY_FORWARD_PI_RULES=1` to send your global `AGENTS.md`, or `system` to send the system prompt without project rule files.
+
+> [!WARNING]
+> Google permits wrapping the unmodified `agy` CLI, but not using it as a raw model proxy for an external agent loop ([Antigravity FAQ](https://antigravity.google/docs/faq)). This provider may fall under that restriction, and Google can suspend your Antigravity access. For a permitted alternative, use a Gemini API key or run `agy` directly.
+
+After an upgrade from 4.0.0 or earlier, Pi no longer uses the Google tokens in `auth.json` and `antigravity-accounts.json`. They stay in place so that you can return to an older release. Delete `antigravity-accounts.json` if you do not plan to.
 
 Useful commands:
 
 ```text
 /antigravity.models
 /antigravity.usage
-/antigravity.accounts
+/antigravity.acp
 /antigravity.refresh
 /antigravity.doctor
+/antigravity.search <query>
 /antigravity.image <prompt>
 ```
-
-Model availability depends on the signed-in Google account. It is an unofficial Google integration; review its requested OAuth permissions before approving access.
 
 ### Gemini Web provider
 
@@ -463,7 +467,7 @@ Performance changes go through the benchmark gate, which compares median **and**
 
 ## Security and privacy
 
-Pi extensions execute with the same operating-system permissions as Pi. The usage extension can use environment variables or local credential files. For Antigravity Pool, it reads local credentials from `auth.json` and `antigravity-accounts.json` in the active Pi profile. Opted-in codex-lb providers use Pi's resolved model credentials and headers. Requests go only to the corresponding quota/balance endpoints; codex-lb requests reject redirects. Review the source before installation.
+Pi extensions execute with the same operating-system permissions as Pi. The usage extension can use environment variables or local credential files. For Antigravity Pool, it runs `agy usage`. Opted-in codex-lb providers use Pi's resolved model credentials and headers. Requests go only to the corresponding quota/balance endpoints; codex-lb requests reject redirects. Review the source before installation.
 
 The default location for runtime state is `~/.pi/agent/`:
 
@@ -471,8 +475,8 @@ The default location for runtime state is `~/.pi/agent/`:
 - `subscription-usage-cache.json`
 - `subscription-usage-prefs.json`
 - `live-throughput-prefs.json`
-- `auth.json` (Antigravity Pool OAuth login and Codex Pool OAuth marker managed by Pi)
-- `antigravity-accounts.json` (linked accounts)
+- `auth.json` (Codex Pool OAuth marker managed by Pi; Google tokens from Antigravity Pool 4.0.0 or earlier)
+- `antigravity-accounts.json` (Google tokens from Antigravity Pool 4.0.0 or earlier; no longer used)
 - `gemini-web/credentials.json` (stored Gemini Web cookie credentials, mode 0600 in 0700 dir)
 
 The `codex-accounts.json`, `auth.json`, `antigravity-accounts.json`, and `gemini-web/credentials.json` files contain sensitive credentials. Never commit, share, or paste their contents into issues.
