@@ -1,4 +1,3 @@
-import { PROVIDER_ID as ANTIGRAVITY_POOL_ID } from '../antigravity/models/models.ts';
 import { asRecord } from "./data.ts";
 
 export function anySignal(a?: AbortSignal, b?: AbortSignal): AbortSignal {
@@ -27,7 +26,7 @@ export async function usageHttpError(res: Response, provider: string, secrets: s
 		// HTML gateways, empty bodies, and unreadable responses still have a status.
 	}
 	const hint = res.status === 401 || res.status === 403 || /invalid_grant/.test(detail)
-		? provider === "openai-codex" || provider === ANTIGRAVITY_POOL_ID
+		? provider === "openai-codex"
 			? `; use /login for ${provider} or replace the environment token${res.status === 403 ? "; check account permissions/license if it persists" : ""}`
 			: "; check API key credentials and account permissions"
 		: "";

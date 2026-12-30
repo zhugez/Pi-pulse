@@ -1,21 +1,182 @@
-import type { AntigravityRouting, ThinkingWire } from "../types/types.js";
-import { ThinkingEffort } from "../types/enums.js";
-import type { AntigravityCatalog } from "./grouping.js";
-import { ANTIGRAVITY_ROUTING } from "./routing.js";
-import { ANTIGRAVITY_MODELS, ANTIGRAVITY_MODEL_ENUM, type ProviderModelConfig } from "./catalog.js";
+import type { AntigravityModelConfig, AntigravityRouting } from "../types/types.ts";
+import { ThinkingEffort } from "../types/enums.ts";
+import type { AntigravityCatalog } from "./grouping.ts";
 
-export { ANTIGRAVITY_ROUTING, LEGACY_PROVIDER_ID, PROVIDER_ID, PROVIDER_NAME, getMaxOutputTokens } from "./routing.js";
-export { ANTIGRAVITY_MODELS, ANTIGRAVITY_MODEL_ENUM } from "./catalog.js";
+/** Kept from the pooled OAuth provider so saved model selections keep working. */
+export const PROVIDER_ID = "antigravity-pool";
+export const PROVIDER_NAME = "Antigravity";
 
-let currentModels: ProviderModelConfig[] = ANTIGRAVITY_MODELS;
+/**
+ * Antigravity serves every turn from one stateful ACP session. A side turn that
+ * reuses the session's model (omp's `title-fork`, recaps, predictions, …) sends
+ * its `session/prompt` while the main turn still owns the session, so the CLI
+ * answers `the running prompt is being cancelled; wait for it to finish, then
+ * send this prompt again`. Tell hosts that read `sideTurnCache` that forked side
+ * turns cannot share this transport's cache.
+ */
+export const ANTIGRAVITY_SIDE_TURN_CACHE = "never" as const;
+
+/** Public model IDs to agy runtime IDs by thinking effort, until agy reports its own list. */
+export const ANTIGRAVITY_ROUTING: Record<string, AntigravityRouting> = {
+  "gemini-4-carbon": {
+    off: "gemini-4-carbon-low",
+    routing: {
+      minimal: "gemini-4-carbon-low",
+      low: "gemini-4-carbon-low",
+      medium: "gemini-4-carbon-medium",
+      high: "gemini-4-carbon-high",
+      xhigh: "gemini-4-carbon-high",
+    },
+    defaultRequestId: "gemini-4-carbon-low",
+  },
+  "gemini-4-neon": {
+    off: "gemini-4-neon-low",
+    routing: {
+      minimal: "gemini-4-neon-low",
+      low: "gemini-4-neon-low",
+      medium: "gemini-4-neon-medium",
+      high: "gemini-4-neon-high",
+      xhigh: "gemini-4-neon-xhigh",
+    },
+    defaultRequestId: "gemini-4-neon-low",
+  },
+  "gemini-helium": {
+    off: "gemini-helium-low",
+    routing: {
+      minimal: "gemini-helium-low",
+      low: "gemini-helium-low",
+      medium: "gemini-helium-medium",
+      high: "gemini-helium-high",
+      xhigh: "gemini-helium-xhigh",
+    },
+    defaultRequestId: "gemini-helium-low",
+  },
+  "gemini-4-hydrogen": {
+    off: "gemini-4-hydrogen-low",
+    routing: {
+      minimal: "gemini-4-hydrogen-low",
+      low: "gemini-4-hydrogen-low",
+      medium: "gemini-4-hydrogen-medium",
+      high: "gemini-4-hydrogen-high",
+      xhigh: "gemini-4-hydrogen-xhigh",
+    },
+    defaultRequestId: "gemini-4-hydrogen-low",
+  },
+  "claude-opus-5-5": {
+    off: "claude-opus-5-5-low",
+    routing: {
+      minimal: "claude-opus-5-5-low",
+      low: "claude-opus-5-5-low",
+      medium: "claude-opus-5-5-medium",
+      high: "claude-opus-5-5-high",
+      xhigh: "claude-opus-5-5-high",
+    },
+    defaultRequestId: "claude-opus-5-5-low",
+  },
+  "claude-sonnet-5-5": {
+    off: "claude-sonnet-5-5-low",
+    routing: {
+      minimal: "claude-sonnet-5-5-low",
+      low: "claude-sonnet-5-5-low",
+      medium: "claude-sonnet-5-5-medium",
+      high: "claude-sonnet-5-5-high",
+      xhigh: "claude-sonnet-5-5-high",
+    },
+    defaultRequestId: "claude-sonnet-5-5-low",
+  },
+};
+
+// A null entry is intentionally hidden by Pi.
+const lowMediumHigh = {
+  off: null,
+  minimal: null,
+  low: "low",
+  medium: "medium",
+  high: "high",
+  xhigh: null,
+  max: null,
+} satisfies AntigravityModelConfig["thinkingLevelMap"];
+const lowToXhigh = { ...lowMediumHigh, xhigh: "xhigh" };
+
+/**
+ * Offline fallback, and the source of prices and limits that agy models does not return.
+ * Prices are USD per million tokens. Gemini bills cache storage per hour, so cacheWrite uses the input rate.
+ */
+export const ANTIGRAVITY_MODELS: AntigravityModelConfig[] = [
+  {
+    id: "gemini-4-carbon",
+    name: "Gemini Carbon",
+    reasoning: true,
+    thinkingLevelMap: lowMediumHigh,
+    input: ["text", "image"],
+    cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 },
+    contextWindow: 1048576,
+    maxTokens: 262144,
+  },
+  {
+    id: "gemini-4-neon",
+    name: "Gemini Neon",
+    reasoning: true,
+    thinkingLevelMap: lowToXhigh,
+    input: ["text", "image"],
+    cost: { input: 3, output: 15, cacheRead: 0.15, cacheWrite: 3 },
+    contextWindow: 1048576,
+    maxTokens: 262144,
+  },
+  {
+    id: "gemini-helium",
+    name: "Gemini Helium",
+    reasoning: true,
+    thinkingLevelMap: lowToXhigh,
+    input: ["text", "image"],
+    cost: { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 1.5 },
+    contextWindow: 1048576,
+    maxTokens: 262144,
+  },
+  {
+    id: "gemini-4-hydrogen",
+    name: "Gemini Hydrogen",
+    reasoning: true,
+    thinkingLevelMap: lowToXhigh,
+    input: ["text", "image"],
+    cost: { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 1.5 },
+    contextWindow: 1048576,
+    maxTokens: 262144,
+  },
+  {
+    id: "claude-opus-5-5",
+    name: "Claude Opus 5.5",
+    reasoning: true,
+    thinkingLevelMap: lowMediumHigh,
+    input: ["text", "image"],
+    cost: { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
+    contextWindow: 1000000,
+    maxTokens: 128000,
+  },
+  {
+    id: "claude-sonnet-5-5",
+    name: "Claude Sonnet 5.5",
+    reasoning: true,
+    thinkingLevelMap: lowMediumHigh,
+    input: ["text", "image"],
+    cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+    contextWindow: 1000000,
+    maxTokens: 128000,
+  },
+];
+
+let currentModels: AntigravityModelConfig[] = ANTIGRAVITY_MODELS;
 let currentRouting: Record<string, AntigravityRouting> = { ...ANTIGRAVITY_ROUTING };
-
-export function getCurrentAntigravityRouting(): Record<string, AntigravityRouting> {
-  return currentRouting;
-}
 
 export function getCurrentAntigravityCatalog(): AntigravityCatalog {
   return { models: currentModels, routing: currentRouting };
+}
+
+/** Stamp every model of a catalog with the transport's side-turn capability. */
+export function stampSideTurnCache(
+  models: readonly AntigravityModelConfig[],
+): AntigravityModelConfig[] {
+  return models.map((model) => ({ ...model, sideTurnCache: ANTIGRAVITY_SIDE_TURN_CACHE }));
 }
 
 export function applyAntigravityCatalog(catalog: AntigravityCatalog): void {
@@ -25,7 +186,18 @@ export function applyAntigravityCatalog(catalog: AntigravityCatalog): void {
 
 /** Resolve public model id + thinking effort to Antigravity runtime model id. */
 export function getAntigravityRequestModelId(modelId: string, effort: string | undefined): string {
-  const r = currentRouting[modelId] ?? ANTIGRAVITY_ROUTING[modelId];
+  // A selected model can outlive a catalog refresh (for example in a resumed
+  // session). Do not resurrect a retired route from the bootstrap catalog.
+  if (
+    currentModels !== ANTIGRAVITY_MODELS &&
+    !currentRouting[modelId] &&
+    ANTIGRAVITY_ROUTING[modelId]
+  ) {
+    throw new Error(
+      `Antigravity model ${modelId} is absent from the current catalog. Next: run /antigravity.refresh and select an available model.`,
+    );
+  }
+  const r = currentRouting[modelId];
   if (!r) return modelId;
 
   if (effort === undefined || effort === "off") {
@@ -53,87 +225,4 @@ export function getAntigravityRequestModelId(modelId: string, effort: string | u
     r.defaultRequestId ??
     modelId
   );
-}
-
-export type { ThinkingWire };
-
-const modelEnumCache = new Map<string, string>();
-
-/** Register dynamically discovered model enum (e.g. from fetchAvailableModels). */
-export function registerModelEnum(wireModelId: string, modelEnum: string): void {
-  if (wireModelId && modelEnum && !/-disabled$/i.test(wireModelId)) {
-    modelEnumCache.set(wireModelId, modelEnum);
-  }
-}
-
-/** Register batch of discovered model enums from fetchAvailableModels raw models dictionary. */
-export function registerDiscoveredModelEnums(
-  models: Record<string, { model?: unknown; disabled?: unknown }> | undefined,
-): void {
-  if (!models) return;
-  for (const [wireId, info] of Object.entries(models)) {
-    if (/-disabled$/i.test(wireId) || info?.disabled === true) continue;
-    if (typeof info?.model === "string" && info.model) {
-      modelEnumCache.set(wireId, info.model);
-    }
-  }
-}
-
-/** Get model_enum label for a given wire model id (dynamic cache first, then static fallback). */
-export function getModelEnum(wireModelId: string): string | undefined {
-  const direct = modelEnumCache.get(wireModelId) || ANTIGRAVITY_MODEL_ENUM[wireModelId];
-  if (direct) return direct;
-
-  // Runtime overrides may name a public/base model while discovery only returned
-  // an enum for its selected runtime variant (for example `-low`).
-  const routed = getAntigravityRequestModelId(wireModelId, undefined);
-  return modelEnumCache.get(routed) || ANTIGRAVITY_MODEL_ENUM[routed];
-}
-
-/** Return a serializable snapshot of model enums learned from discovery. */
-export function snapshotDynamicModelEnums(): Record<string, string> {
-  return Object.fromEntries(modelEnumCache);
-}
-
-/** Replace dynamically learned model enums with a previously persisted snapshot. */
-export function restoreDynamicModelEnums(modelEnums: Record<string, string>): void {
-  modelEnumCache.clear();
-  for (const [wireModelId, modelEnum] of Object.entries(modelEnums)) {
-    if (wireModelId && modelEnum) modelEnumCache.set(wireModelId, modelEnum);
-  }
-}
-
-export function getThinkingConfig(
-  modelId: string,
-  effort: string | undefined,
-): ThinkingWire | undefined {
-  if (modelId.startsWith("claude-")) {
-    if (!effort || effort === "off") return { includeThoughts: false, thinkingBudget: 0 };
-    return { includeThoughts: true, thinkingBudget: 1024 };
-  }
-  if (modelId.startsWith("gpt-oss-")) {
-    if (!effort || effort === "off") return { includeThoughts: false, thinkingBudget: 0 };
-    return { includeThoughts: true, thinkingBudget: 8192 };
-  }
-  const includeGeminiThoughts = process.env.PI_AG_INCLUDE_THOUGHTS === "1";
-  if (modelId.startsWith("gemini-3.5-flash") || modelId === "gemini-3-flash-agent") {
-    if (!effort || effort === "off") return { includeThoughts: false, thinkingBudget: 0 };
-    const thinkingBudget =
-      effort === "high" || effort === "xhigh" ? 10_000 : effort === "medium" ? 4_000 : 1_000;
-    return { includeThoughts: includeGeminiThoughts, thinkingBudget };
-  }
-  if (modelId.startsWith("gemini-3.1-pro") || modelId === "gemini-pro-agent") {
-    if (!effort || effort === "off") return { includeThoughts: false, thinkingBudget: 0 };
-    return {
-      includeThoughts: includeGeminiThoughts,
-      thinkingBudget: effort === "high" || effort === "xhigh" ? 10_001 : 1_001,
-    };
-  }
-  if (modelId.startsWith("gemini-")) {
-    if (!effort || effort === "off") return { includeThoughts: false, thinkingBudget: 0 };
-    const thinkingBudget =
-      effort === "high" || effort === "xhigh" ? -1 : effort === "medium" ? 4_000 : 1_000;
-    return { includeThoughts: includeGeminiThoughts, thinkingBudget };
-  }
-  return undefined;
 }
