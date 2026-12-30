@@ -79,8 +79,8 @@ const widget = (options: Partial<GoalWidgetOptions>) =>
 test('the goal widget is a box with progress and budget chips', () => {
   const lines = strip(widget({}).render(72));
   assert.match(lines[0]!, /^╭─ ✿ Goal · Ship the pastel 完了 terminal interface ─+╮$/);
-  assert.match(lines.join('\n'), /│ Budget \[██░░░░\] 18\.2K \/ 50K · 36%/);
-  assert.match(lines.join('\n'), /├─ ✧ Tasks · 2\/3 done ─+ \[████░░\] · Sub 1\/2 \[██░\] ─┤/);
+  assert.match(lines.join('\n'), /│ Budget ━+ 18\.2K \/ 50K · 36%/);
+  assert.match(lines.join('\n'), /├─ ✧ Tasks · 2\/3 done ─+ ━+ · Sub 1\/2 ━+ ─┤/);
   assert.match(lines.at(-1)!, /^╰─ Ctrl\+Shift\+T: expand tasks ─+ Ctrl\+Shift\+A: toggle auditor \S ─╯$/);
 });
 

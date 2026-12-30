@@ -152,7 +152,7 @@ export class TodoOverlay {
 		const charm = hasActive ? CHARM.flower : CHARM.heart;
 		const label = boxTitle(charm, `${headingIcon} ${headingText}`, theme, headingColor);
 		const box = (rows: string[], footer: string): string[] => [
-			...renderBox([{ label, rows }], footer, width, theme, "borderMuted"),
+			...renderBox([{ label, rows }], footer, width, theme, "borderAccent"),
 			// Pi adds a spacer above the widget but none below, which would leave
 			// the bottom border glued to the input box.
 			"",

@@ -9,7 +9,7 @@ export type RenderColor = Extract<ThemeColor, "accent" | "warning" | "success" |
 
 // ── §5.1 border system ──────────────────────────────────────────────────────
 
-const BORDER = "borderMuted";
+const BORDER = "borderAccent";
 
 export function fit(value: string, width: number): string {
 	return visibleWidth(value) > width ? truncateToWidth(value, width, "…") : value;
@@ -69,7 +69,7 @@ export function statusLine(theme: Theme, model: GoalDashboardModel): string {
 export function progressBar(theme: Theme, pct: number, barWidth: number, color: RenderColor = pct >= 100 ? "success" : "accent"): string {
 	const safeBar = Math.max(2, barWidth);
 	const filled = Math.min(safeBar, Math.max(0, Math.round((pct / 100) * safeBar)));
-	return `[${theme.fg(color, "█".repeat(filled))}${theme.fg("dim", "░".repeat(safeBar - filled))}]`;
+	return `${theme.fg(color, "━".repeat(filled))}${theme.fg("dim", "━".repeat(safeBar - filled))}`;
 }
 
 /** Fuel gauge and amount: amber until the budget is exhausted, then soft red. */

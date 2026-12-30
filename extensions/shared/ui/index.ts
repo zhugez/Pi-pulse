@@ -147,6 +147,6 @@ export function renderStatusBox(
   if (width < MIN_STATUS_BOX_WIDTH) return [...rowsAt(width)];
   const rows = rowsAt(width - BOX_PADDING);
   return rows.length
-    ? renderBox([{ label, rows }], theme.fg("borderAccent", CHARM.flower), width, theme, "borderMuted")
+    ? renderBox([{ label, rows }], theme.fg("borderAccent", CHARM.flower), width, theme, "borderAccent")
     : [];
 }

@@ -4,6 +4,8 @@
 
 ### Changed
 
+- UI: the always-on panels — session footer, usage dock, goal, todo, the Antigravity live panel and the BTW side chat — now wear the accent border that the dialogs already use, so every Pi Pulse box reads as one set. Goal progress and budget show as a slim `━` gauge instead of block bars.
+
 - Antigravity Pool: the live `agy` tool and plan panel keeps each entry on one line at any terminal width, with colored status icons and long paths shortened around the file name. It sits in a rounded box with small flower, heart and sparkle accents in your theme's colors.
 - Antigravity Pool: permission requests from `agy` open in a compact dialog with the same cute styling. Long commands show two lines and say how many more are hidden.
 - Todo: the task panel sits in the same rounded box, with a flower while work is open and a heart when all of it is done. The bottom border shows how many tasks are hidden, or the key that expands a collapsed panel.

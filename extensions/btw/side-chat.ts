@@ -144,7 +144,7 @@ export class SideChat {
           theme.fg('dim', boxHints(hints, width)),
           width,
           theme,
-          'borderMuted',
+          'borderAccent',
         );
       },
       invalidate() {},

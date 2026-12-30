@@ -136,7 +136,7 @@ function renderBoxedPanel(
     label: boxTitle(section.charm, section.title, theme) + theme.fg("dim", ` · ${section.stats}`),
     rows: section.rows,
   }));
-  return renderBox(sections, theme.fg("borderAccent", CHARM.flower), width, theme, "borderMuted");
+  return renderBox(sections, theme.fg("borderAccent", CHARM.flower), width, theme, "borderAccent");
 }
 
 type PermissionPrompt = {

@@ -31,7 +31,7 @@ export function renderUnfocusedDashboard(openGoalCount: number, theme: Theme, wi
 	const goals = openGoalCount === 1 ? "1 open goal is available." : `${openGoalCount} open goals are available.`;
 	const rows = [goals, `Run ${commandHint("goal-focus", commands)} to choose the goal for this session.`].map((row) => muted(theme, row));
 	const label = boxTitle(CHARM.flower, "Goal focus required", theme);
-	return renderBox([{ label, rows }], theme.fg("borderAccent", CHARM.flower), width, theme, "borderMuted");
+	return renderBox([{ label, rows }], theme.fg("borderAccent", CHARM.flower), width, theme, "borderAccent");
 }
 
 // ── width safety net (defense in depth) ─────────────────────────────────────
