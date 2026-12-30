@@ -1,4 +1,15 @@
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { homedir } from "node:os";
+import { basename } from "node:path";
+import type { ExtensionContext, Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
+import {
+  sliceByColumn,
+  truncateToWidth,
+  visibleWidth,
+  wrapTextWithAnsi,
+  type Component,
+  type KeybindingsManager,
+  type TUI,
+} from "@earendil-works/pi-tui";
 import { redactSecrets } from "../utils/security.ts";
 import { cleanText } from "../utils/text.ts";
 import { isRecord } from "../utils/util.ts";
@@ -14,6 +25,14 @@ const STATUS_KEY = "antigravity";
 const THINKING_MESSAGE = "Antigravity ACP thinking…";
 const MAX_VISIBLE_TOOLS = 6;
 const MAX_VISIBLE_PLAN = 4;
+const MAX_WORKING_TITLE = 40;
+/** Row width for hosts that take plain widget lines and never report a terminal width. */
+const PLAIN_PANEL_WIDTH = 78;
+/** Share of an ellipsized path kept from its start; the rest keeps the file name visible. */
+const PATH_HEAD_SHARE = 1 / 3;
+
+type PanelTheme = Pick<Theme, "fg" | "bold">;
+const PLAIN_THEME: PanelTheme = { fg: (_color, text) => text, bold: (text) => text };
 
 type TrackedTool = {
   id: string;
@@ -28,38 +47,186 @@ type TrackedPlanEntry = {
   status: string;
 };
 
-function statusIcon(status: string): string {
+function statusIcon(status: string): [icon: string, color: ThemeColor] {
   switch (status.toLowerCase()) {
     case "completed":
     case "done":
-      return "✓";
+      return ["✓", "success"];
     case "failed":
     case "error":
     case "cancelled":
-      return "✗";
+      return ["✗", "error"];
     case "in_progress":
     case "running":
-      return "●";
+      return ["●", "accent"];
     default:
-      return "○";
+      return ["○", "dim"];
   }
 }
 
-function formatLocation(locations?: AcpToolLocation[]): string | undefined {
+function isActive(tool: TrackedTool): boolean {
+  return ["in_progress", "running", "pending"].includes(tool.status);
+}
+
+function formatLocation(
+  locations: AcpToolLocation[] | undefined,
+  cwd: string | undefined,
+): string | undefined {
   const first = locations?.[0];
-  if (!first?.path) return undefined;
-  return first.line !== undefined ? `${first.path}:${first.line}` : first.path;
+  let path = cleanText(first?.path, 1000);
+  if (!path) return undefined;
+  const home = homedir();
+  if (cwd && path.startsWith(`${cwd}/`)) path = path.slice(cwd.length + 1);
+  else if (path.startsWith(`${home}/`)) path = `~${path.slice(home.length)}`;
+  return first?.line !== undefined ? `${path}:${first.line}` : path;
+}
+
+/**
+ * Fit plain text into `width` columns, keeping `headShare` of it from the start.
+ * Unlike `truncateToWidth`, adds no ANSI resets, so callers can color the result or send it over RPC.
+ */
+function ellipsize(text: string, width: number, headShare = 1): string {
+  const textWidth = visibleWidth(text);
+  if (textWidth <= width) return text;
+  if (width < 1) return "";
+  const head = Math.floor((width - 1) * headShare);
+  const tail = width - 1 - head;
+  return `${sliceByColumn(text, 0, head, true)}…${tail > 0 ? sliceByColumn(text, textWidth - tail, tail, true) : ""}`;
+}
+
+/** Wrap plain text to at most `maxLines`, saying how many lines are hidden. */
+function wrapLimited(text: string, width: number, maxLines: number): string[] {
+  const lines = wrapTextWithAnsi(text, Math.max(1, width));
+  if (lines.length <= maxLines) return lines;
+  const note = `… +${lines.length - maxLines} lines`;
+  const last = sliceByColumn(lines[maxLines - 1] ?? "", 0, Math.max(0, width - note.length), true);
+  return [...lines.slice(0, maxLines - 1), last.trimEnd() + note];
+}
+
+function renderToolRow(tool: TrackedTool, width: number, theme: PanelTheme): string {
+  const [icon, color] = statusIcon(tool.status);
+  const prefix = `  ${theme.fg(color, icon)} `;
+  const available = width - 4;
+  const location = tool.location;
+  // agy titles file tools "File <path>"; repeating the path would only crowd the row.
+  if (!location || tool.title.includes(basename(location).replace(/:\d+$/, ""))) {
+    return prefix + ellipsize(tool.title, available, location ? PATH_HEAD_SHARE : 1);
+  }
+  const titleWidth = Math.max(available - visibleWidth(location) - 2, Math.floor(available * 0.6));
+  const title = ellipsize(tool.title, titleWidth);
+  const shownLocation = ellipsize(location, available - visibleWidth(title) - 2, PATH_HEAD_SHARE);
+  return `${prefix}${title}  ${theme.fg("dim", shownLocation)}`;
+}
+
+function renderPanel(
+  plan: readonly TrackedPlanEntry[],
+  tools: readonly TrackedTool[],
+  width: number,
+  theme: PanelTheme,
+): string[] {
+  const header = (title: string, stats: string) =>
+    theme.fg("accent", theme.bold(title)) + theme.fg("dim", ` · ${stats}`);
+  const lines: string[] = [];
+
+  if (plan.length > 0) {
+    const done = plan.filter((entry) => statusIcon(entry.status)[0] === "✓").length;
+    lines.push(header("Antigravity ACP plan", `${done}/${plan.length} done`));
+    for (const entry of plan.slice(0, MAX_VISIBLE_PLAN)) {
+      const [icon, color] = statusIcon(entry.status);
+      lines.push(`  ${theme.fg(color, icon)} ${ellipsize(entry.content, width - 4)}`);
+    }
+  }
+
+  if (tools.length > 0) {
+    const active = tools.filter(isActive).length;
+    const count = `${tools.length} tool${tools.length === 1 ? "" : "s"}`;
+    lines.push(header("Antigravity ACP", active > 0 ? `${count} · ${active} running` : count));
+    for (const tool of tools.slice(-MAX_VISIBLE_TOOLS)) {
+      lines.push(renderToolRow(tool, width, theme));
+    }
+  }
+  return lines;
+}
+
+/** Indent by one column, like Pi's own widgets, and clamp to the terminal width. */
+function fitLines(lines: string[], width: number): string[] {
+  return lines.map((line) => truncateToWidth(` ${line}`, width, "…"));
+}
+
+type PermissionPrompt = {
+  title: string;
+  location?: string;
+  input?: string;
+  options: string[];
+};
+
+class PermissionDialog implements Component {
+  private selected = 0;
+
+  constructor(
+    private readonly prompt: PermissionPrompt,
+    private readonly tui: Pick<TUI, "requestRender">,
+    private readonly theme: PanelTheme,
+    private readonly keybindings: Pick<KeybindingsManager, "matches" | "getKeys">,
+    private readonly done: (index: number | undefined) => void,
+  ) {}
+
+  invalidate(): void {}
+
+  render(width: number): string[] {
+    const { theme, prompt } = this;
+    const inner = width - 2;
+    const rule = theme.fg("border", "─".repeat(Math.max(0, width)));
+    const key = (id: Parameters<KeybindingsManager["getKeys"]>[0]) =>
+      this.keybindings.getKeys(id)[0] ?? "unbound";
+    const body = [
+      theme.fg("accent", theme.bold("Antigravity ACP permission")),
+      ...wrapLimited(prompt.title, inner, 2),
+    ];
+    if (prompt.location) {
+      body.push(theme.fg("muted", ellipsize(prompt.location, inner, PATH_HEAD_SHARE)));
+    }
+    if (prompt.input) {
+      body.push(...wrapLimited(prompt.input, inner, 2).map((line) => theme.fg("muted", line)));
+    }
+    body.push("");
+    prompt.options.forEach((option, index) => {
+      const label = ellipsize(option, inner - 2);
+      body.push(index === this.selected ? theme.fg("accent", `→ ${label}`) : `  ${label}`);
+    });
+    const hint = `${key("tui.select.up")}/${key("tui.select.down")} move · ${key("tui.select.confirm")} select · ${key("tui.select.cancel")} cancel`;
+    body.push("", theme.fg("dim", ellipsize(hint, inner)));
+    return [rule, ...fitLines(body, width), rule];
+  }
+
+  handleInput(data: string): void {
+    const count = this.prompt.options.length;
+    if (this.keybindings.matches(data, "tui.select.up")) {
+      this.selected = (this.selected - 1 + count) % count;
+    } else if (this.keybindings.matches(data, "tui.select.down")) {
+      this.selected = (this.selected + 1) % count;
+    } else if (this.keybindings.matches(data, "tui.select.confirm")) {
+      this.done(this.selected);
+      return;
+    } else if (this.keybindings.matches(data, "tui.select.cancel")) {
+      this.done(undefined);
+      return;
+    } else {
+      return;
+    }
+    this.tui.requestRender();
+  }
 }
 
 function summarizeInput(rawInput: unknown): string | undefined {
   if (typeof rawInput === "string" && rawInput.trim()) {
-    return cleanText(redactSecrets(rawInput.trim()), 120);
+    return cleanText(redactSecrets(rawInput.trim()), 4000);
   }
   if (!isRecord(rawInput)) return undefined;
   for (const key of ["command", "CommandLine", "path", "Path", "url", "query", "pattern"]) {
     const val = rawInput[key];
     if (typeof val === "string" && val.trim()) {
-      return cleanText(redactSecrets(val.trim()), 120);
+      return cleanText(redactSecrets(val.trim()), 4000);
     }
   }
   return undefined;
@@ -115,9 +282,9 @@ export class AcpUiBridge {
   }): void {
     const existing = this.tools.get(params.toolCallId);
     const rawTitle = params.title || existing?.title || params.kind || "tool";
-    const title = cleanText(redactSecrets(rawTitle), 80) ?? rawTitle;
+    const title = cleanText(redactSecrets(rawTitle), 300) ?? "tool";
     const status = params.status || existing?.status || "in_progress";
-    const location = formatLocation(params.locations) ?? existing?.location;
+    const location = formatLocation(params.locations, this.ctx?.cwd) ?? existing?.location;
     this.tools.set(params.toolCallId, {
       id: params.toolCallId,
       title,
@@ -136,8 +303,8 @@ export class AcpUiBridge {
 
   onPlan(entries: Array<{ content: string; status?: string }> | undefined): void {
     if (!entries) return;
-    this.planEntries = entries.slice(0, MAX_VISIBLE_PLAN).map((entry) => ({
-      content: cleanText(redactSecrets(entry.content), 90) ?? entry.content,
+    this.planEntries = entries.map((entry) => ({
+      content: cleanText(redactSecrets(entry.content), 300) ?? "",
       status: entry.status || "pending",
     }));
     this.renderWidget();
@@ -180,29 +347,61 @@ export class AcpUiBridge {
       params.toolCall?.name ||
       params.toolCall?.kind ||
       "Antigravity action";
-    const toolTitle = cleanText(redactSecrets(rawToolTitle), 80) ?? rawToolTitle;
-    const loc = formatLocation(params.toolCall?.locations);
-    const inputPreview = summarizeInput(params.toolCall?.rawInput ?? params.toolCall?.args);
-    const detailParts = [loc, inputPreview].filter(Boolean);
-    const header =
-      detailParts.length > 0
-        ? `Antigravity ACP permission: ${toolTitle} — ${detailParts.join(" | ")}`
-        : `Antigravity ACP permission: ${toolTitle}`;
+    let title = cleanText(redactSecrets(rawToolTitle), 300) ?? "Antigravity action";
+    const location = formatLocation(params.toolCall?.locations, this.ctx.cwd);
+    let input = summarizeInput(params.toolCall?.rawInput ?? params.toolCall?.args);
+    // agy often titles a tool with its own, possibly shortened, command: show the full one once.
+    if (input?.startsWith(title.replace(/(?:…|\.\.\.)$/, ""))) {
+      title = input;
+      input = undefined;
+    }
 
     const labels = choices.map((choice) => choice.name || choice.optionId);
     try {
-      const selected = await this.ctx.ui.select(header, labels, { signal: options.signal });
-      if (!selected) {
-        return { outcome: { outcome: "cancelled" } };
+      let match: AcpPermissionOption | undefined;
+      if (this.ctx.mode === "tui") {
+        const optionLabels = labels.map((label) => cleanText(label, 200) ?? "?");
+        const index = await this.showPermissionDialog(
+          { title, location, input, options: optionLabels },
+          options.signal,
+        );
+        match = index === undefined ? undefined : choices[index];
+      } else {
+        const header = [
+          `Antigravity ACP permission: ${ellipsize(title, 120)}`,
+          location && ellipsize(location, 80, PATH_HEAD_SHARE),
+          input && ellipsize(input, 120),
+        ];
+        const selected = await this.ctx.ui.select(header.filter(Boolean).join("\n"), labels, {
+          signal: options.signal,
+        });
+        match = choices[labels.indexOf(selected ?? "")] ?? choices.find((c) => c.optionId === selected);
       }
-      const index = labels.indexOf(selected);
-      const match = index >= 0 ? choices[index] : choices.find((c) => c.optionId === selected);
-      if (!match) {
-        return { outcome: { outcome: "cancelled" } };
-      }
-      return { outcome: { outcome: "selected", optionId: match.optionId } };
+      return match
+        ? { outcome: { outcome: "selected", optionId: match.optionId } }
+        : { outcome: { outcome: "cancelled" } };
     } catch {
       return { outcome: { outcome: "cancelled" } };
+    }
+  }
+
+  private async showPermissionDialog(
+    prompt: PermissionPrompt,
+    signal: AbortSignal | undefined,
+  ): Promise<number | undefined> {
+    if (!this.ctx || signal?.aborted) return undefined;
+    let abort: (() => void) | undefined;
+    try {
+      return await this.ctx.ui.custom<number | undefined>(
+        (tui, theme, keybindings, done) => {
+          abort = () => done(undefined);
+          signal?.addEventListener("abort", abort, { once: true });
+          return new PermissionDialog(prompt, tui, theme, keybindings, done);
+        },
+        { blocked: { kind: "permission", message: "Antigravity ACP permission" } },
+      );
+    } finally {
+      if (abort) signal?.removeEventListener("abort", abort);
     }
   }
 
@@ -217,38 +416,39 @@ export class AcpUiBridge {
 
   private renderWidget(): void {
     if (!this.ctx?.hasUI) return;
-    const lines: string[] = [];
+    const plan = this.planEntries;
+    const tools = [...this.tools.values()];
 
-    if (this.planEntries.length > 0) {
-      lines.push("Antigravity ACP plan:");
-      for (const entry of this.planEntries) {
-        lines.push(`  ${statusIcon(entry.status)} ${entry.content}`);
-      }
-    }
-
-    const toolList = [...this.tools.values()].slice(-MAX_VISIBLE_TOOLS);
-    if (toolList.length > 0) {
-      const active = toolList.find(
-        (t) => t.status === "in_progress" || t.status === "running" || t.status === "pending",
+    if (tools.length > 0) {
+      const active = tools.slice(-MAX_VISIBLE_TOOLS).find(isActive);
+      this.setWorkingMessage(
+        active
+          ? `Antigravity ACP: ${ellipsize(active.title, MAX_WORKING_TITLE)}`
+          : "Antigravity ACP working…",
       );
-      try {
-        this.ctx.ui.setWorkingMessage(
-          active ? `Antigravity ACP: ${active.title}` : "Antigravity ACP working…",
-        );
-      } catch {
-        // ignore
-      }
-      lines.push("Antigravity ACP tools:");
-      for (const tool of toolList) {
-        const loc = tool.location ? ` (${tool.location})` : "";
-        lines.push(`  ${statusIcon(tool.status)} ${tool.title}${loc}`);
-      }
     }
 
+    const placement = { placement: "aboveEditor" } as const;
     try {
-      this.ctx.ui.setWidget(WIDGET_KEY, lines.length > 0 ? lines : undefined, {
-        placement: "aboveEditor",
-      });
+      if (plan.length === 0 && tools.length === 0) {
+        this.ctx.ui.setWidget(WIDGET_KEY, undefined, placement);
+      } else if (this.ctx.mode === "tui") {
+        this.ctx.ui.setWidget(
+          WIDGET_KEY,
+          (_tui, theme) => ({
+            render: (width) => fitLines(renderPanel(plan, tools, width - 2, theme), width),
+            invalidate() {},
+          }),
+          placement,
+        );
+      } else {
+        // RPC hosts drop component factories, so they get plain lines.
+        this.ctx.ui.setWidget(
+          WIDGET_KEY,
+          renderPanel(plan, tools, PLAIN_PANEL_WIDTH, PLAIN_THEME),
+          placement,
+        );
+      }
     } catch {
       // ignore
     }

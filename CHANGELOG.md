@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- Antigravity Pool: the live `agy` tool and plan panel keeps each entry on one line at any terminal width, with colored status icons and long paths shortened around the file name.
+- Antigravity Pool: permission requests from `agy` open in a compact dialog. Long commands show two lines and say how many more are hidden.
+
 ## [5.0.0] - 2026-12-30
 
 ### Breaking changes
