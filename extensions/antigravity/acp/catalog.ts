@@ -307,15 +307,17 @@ export function formatAcpModelsList(models: readonly AcpModelInfo[]): string {
 }
 
 /**
- * Run `agy acp --login` for interactive authentication via the official CLI.
+ * Run `agy login` for interactive Google sign-in via the official CLI. This is the
+ * top-level login agy itself recommends; `agy acp --login` fails with "unified Google
+ * session is active" when a session already exists.
  */
 export async function runAgyLogin(options?: {
   binary?: string;
   signal?: AbortSignal;
   onProgress?: (message: string) => void;
 }): Promise<void> {
-  options?.onProgress?.("Launching official `agy acp --login` authentication…");
-  const res = await runAgySubcommand(["acp", "--login"], {
+  options?.onProgress?.("Launching `agy login` — finish the Google sign-in in your browser…");
+  const res = await runAgySubcommand(["login"], {
     binary: options?.binary,
     signal: options?.signal,
     timeoutMs: 5 * 60_000,
@@ -323,8 +325,9 @@ export async function runAgyLogin(options?: {
   if (res.code !== 0) {
     const detail = redactSecrets((res.stderr || res.stdout).trim());
     throw new Error(
-      detail ||
-        `agy acp --login exited with code ${res.code ?? "unknown"}. Run \`agy login\` in your terminal.`,
+      detail
+        ? `${detail}\nIf no browser opened, run \`agy login\` in your terminal.`
+        : `agy login exited with code ${res.code ?? "unknown"}. Run \`agy login\` in your terminal.`,
     );
   }
 }
