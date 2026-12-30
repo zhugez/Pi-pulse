@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [5.0.0] - 2026-12-30
+
 ### Breaking changes
 
 - Antigravity Pool: requests now go through the official `agy` CLI. Install `agy` and run `agy login`. Pi no longer signs in to Google or calls Google directly, because Google answered those requests with a generic 429 in our tests.
