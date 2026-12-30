@@ -25,6 +25,8 @@ test('btw: the panel names its state and model and follows the end of the thread
 
   side.run = { controller: new AbortController(), readonly: true, messages: [], tool: 'read' };
   side.run.partial = assistant([{ type: 'text', text: Array.from({ length: 90 }, (_, i) => `- item ${i}`).join('\n') }]);
+  // accent.length 6 % 8 → \x1b[36m in the test theme: an active run's state is accent, not dim.
+  assert.ok(panel.render(90)[0]!.includes('\x1b[36mrunning read'), 'active run state wears the accent color');
   lines = strip(panel.render(90));
   assert.match(lines[0]!, /^╭─ ✿ btw · read-only · running read ─/);
   assert.match(lines[1]!, /^│ ↑ \d+ earlier lines/);

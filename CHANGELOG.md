@@ -4,6 +4,7 @@
 
 ### Changed
 
+- BTW: the side chat's header shows its state in the accent color while a tool runs and stays quiet when idle, so you can tell at a glance whether it is busy.
 - UI: the streaming spinner is now a breathing bloom — a charm that swells from a dim speck to an accent flower and back — in your theme's colors, replacing the plain dot.
 - UI: the always-on panels — session footer, usage dock, goal, todo, the Antigravity live panel and the BTW side chat — now wear the accent border that the dialogs already use, so every Pi Pulse box reads as one set. Goal progress and budget show as a slim `━` gauge instead of block bars.
 

@@ -122,9 +122,12 @@ export class SideChat {
 
   header(theme: PanelTheme): string {
     const run = this.run;
+    const sep = theme.fg('dim', ' · ');
     const state = run ? (run.tool ? `running ${run.tool}` : 'working') : this.status.replace(/\s+/g, ' ');
-    const details = [run?.readonly && 'read-only', state].filter(Boolean).map((part) => ` · ${part}`);
-    return boxTitle(run ? CHARM.flower : CHARM.heart, 'btw', theme) + theme.fg('dim', details.join(''));
+    // An active run speaks up in the accent color; an idle status stays quiet.
+    const stateText = state ? sep + theme.fg(run ? 'accent' : 'dim', state) : '';
+    const readonly = run?.readonly ? sep + theme.fg('muted', 'read-only') : '';
+    return boxTitle(run ? CHARM.flower : CHARM.heart, 'btw', theme) + readonly + stateText;
   }
 
   panel(theme: Theme): Component {
