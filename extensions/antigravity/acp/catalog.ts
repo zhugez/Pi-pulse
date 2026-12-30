@@ -68,7 +68,13 @@ export function buildCatalogFromAcpModels(models: readonly AcpModelInfo[]): Anti
 
 export function runAgySubcommand(
   args: string[],
-  options?: { binary?: string; signal?: AbortSignal; timeoutMs?: number },
+  options?: {
+    binary?: string;
+    signal?: AbortSignal;
+    timeoutMs?: number;
+    /** Called for each complete stdout/stderr line as it arrives (e.g. the sign-in URL). */
+    onLine?: (line: string) => void;
+  },
 ): Promise<{ stdout: string; stderr: string; code: number | null }> {
   const binary = options?.binary ?? resolveAgyBinary();
   if (!binary) {
@@ -133,11 +139,27 @@ export function runAgySubcommand(
       options.signal.addEventListener("abort", onAbort, { once: true });
     }
 
+    let outLeftover = "";
+    let errLeftover = "";
+    const emitLines = (leftover: string, text: string): string => {
+      if (!options?.onLine) return "";
+      const parts = (leftover + text).split(/\r?\n/);
+      const rest = parts.pop() ?? "";
+      for (const line of parts) {
+        const trimmed = line.trim();
+        if (trimmed) options.onLine(redactSecrets(trimmed));
+      }
+      return rest;
+    };
     child.stdout?.on("data", (chunk: Buffer | string) => {
-      stdout += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      stdout += text;
+      outLeftover = emitLines(outLeftover, text);
     });
     child.stderr?.on("data", (chunk: Buffer | string) => {
-      stderr += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      stderr += text;
+      errLeftover = emitLines(errLeftover, text);
     });
     child.once("error", (err) => {
       finish(new Error(`Failed to run ${binary} ${args.join(" ")}: ${err.message}`));
@@ -316,11 +338,12 @@ export async function runAgyLogin(options?: {
   signal?: AbortSignal;
   onProgress?: (message: string) => void;
 }): Promise<void> {
-  options?.onProgress?.("Launching `agy login` — finish the Google sign-in in your browser…");
+  options?.onProgress?.("Launching `agy login` — a browser will open; if it does not, use the URL shown below.");
   const res = await runAgySubcommand(["login"], {
     binary: options?.binary,
     signal: options?.signal,
     timeoutMs: 5 * 60_000,
+    onLine: (line) => options?.onProgress?.(line),
   });
   if (res.code !== 0) {
     const detail = redactSecrets((res.stderr || res.stdout).trim());

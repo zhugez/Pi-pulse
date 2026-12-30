@@ -518,7 +518,12 @@ export default function (pi: ExtensionAPI): void {
 
         if (sub === "login") {
           if (ctx.hasUI) ctx.ui.notify("Launching `agy login`…", "info");
-          await runAgyLogin();
+          await runAgyLogin({
+            signal: ctx.signal,
+            onProgress: (msg) => {
+              if (ctx.hasUI) ctx.ui.notify(msg, "info");
+            },
+          });
           emitCommandOutput(ctx, "Antigravity CLI (`agy`) login completed.", "info");
           return;
         }
