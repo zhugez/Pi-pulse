@@ -7,9 +7,11 @@ import type {
   OAuthLoginCallbacks,
   RefreshModelsContext,
 } from "@earendil-works/pi-ai";
-import type {
-  ExtensionAPI,
-  ExtensionContext,
+import {
+  type ExtensionAPI,
+  type ExtensionContext,
+  getAgentDir,
+  SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 
 // Namespace import: Oh My Pi rewrites this specifier onto bundled pi-ai, which
@@ -289,7 +291,8 @@ export default function (pi: ExtensionAPI): void {
     if (contextCompacting || contextGuardFailures >= 2) return;
     const model = ctx.model;
     if (!model || model.provider !== PROVIDER_ID) return;
-    const limitTokens = getContextGuardLimitTokens(model);
+    const settings = SettingsManager.create(ctx.cwd, getAgentDir(), { projectTrusted: ctx.isProjectTrusted() });
+    const limitTokens = getContextGuardLimitTokens(model, settings.getCompactionReserveTokens(model));
     if (limitTokens <= 0) return;
     const sessionManager = ctx.sessionManager;
     const entries =

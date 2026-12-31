@@ -15,10 +15,14 @@ const DEFAULT_CONTEXT_WINDOW_RATIO = 0.8;
  * Antigravity keeps the model conversation inside its persistent ACP session,
  * so the provider's usage reflects the ACP session rather than the full Pi
  * transcript. Pi's own threshold compaction can therefore go unused while the
- * transcript grows without bound. Defaults to 80% of the active model's context
- * window; `ANTIGRAVITY_CONTEXT_GUARD_TOKENS=0` disables the guard.
+ * transcript grows without bound. Defaults to Pi's own threshold for the model
+ * (window minus `reserveTokens`), at most 80% of the context window;
+ * `ANTIGRAVITY_CONTEXT_GUARD_TOKENS=0` disables the guard.
  */
-export function getContextGuardLimitTokens(model: Pick<Model<Api>, "contextWindow">): number {
+export function getContextGuardLimitTokens(
+  model: Pick<Model<Api>, "contextWindow">,
+  reserveTokens = 0,
+): number {
   const raw = antigravityEnv("CONTEXT_GUARD_TOKENS");
   if (raw !== undefined && raw !== "") {
     const parsed = Number(raw);
@@ -28,7 +32,10 @@ export function getContextGuardLimitTokens(model: Pick<Model<Api>, "contextWindo
     }
   }
   if (!Number.isFinite(model.contextWindow) || model.contextWindow <= 0) return 0;
-  return Math.floor(model.contextWindow * DEFAULT_CONTEXT_WINDOW_RATIO);
+  const cap = Math.floor(model.contextWindow * DEFAULT_CONTEXT_WINDOW_RATIO);
+  const piLimit = model.contextWindow - reserveTokens;
+  // A reserve as large as the window is a config mistake, not a request to disable the guard.
+  return piLimit > 0 ? Math.min(cap, piLimit) : cap;
 }
 
 function contentChars(content: unknown): number {

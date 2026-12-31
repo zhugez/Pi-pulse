@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
@@ -82,6 +85,9 @@ assert.equal(
   Math.floor(1_048_576 * 0.8),
 );
 assert.equal(getContextGuardLimitTokens({ contextWindow: 0 }), 0);
+assert.equal(getContextGuardLimitTokens(mockModel, 648_576), 400_000);
+assert.equal(getContextGuardLimitTokens(mockModel, 16_384), Math.floor(1_048_576 * 0.8));
+assert.equal(getContextGuardLimitTokens(mockModel, 2_000_000), Math.floor(1_048_576 * 0.8));
 process.env.ANTIGRAVITY_CONTEXT_GUARD_TOKENS = "1234";
 assert.equal(getContextGuardLimitTokens(mockModel), 1234);
 process.env.ANTIGRAVITY_CONTEXT_GUARD_TOKENS = "0";
@@ -128,12 +134,17 @@ function makeContext(options: {
       buildContextEntries: () => options.entries,
       getBranch: () => options.entries,
     },
+    cwd: agentDir,
+    isProjectTrusted: () => false,
     compact: options.onCompact,
     hasUI: Boolean(options.onNotify),
     ui: { notify: options.onNotify ?? (() => {}) },
   } as unknown as ExtensionContext;
 }
 
+const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+const agentDir = mkdtempSync(join(tmpdir(), "pulse-context-guard-"));
+process.env.PI_CODING_AGENT_DIR = agentDir;
 process.env.ANTIGRAVITY_CONTEXT_GUARD_TOKENS = "100";
 let compactCalls = 0;
 let failures = 0;
@@ -223,7 +234,26 @@ try {
   await freshSettled({}, resetCtx); // failure 2 -> stops
   await freshSettled({}, resetCtx); // skipped
   assert.equal(seqCalls, 4);
+
+  // Without the env override, the guard follows the model's reserveTokens in Pi's settings.
+  delete process.env.ANTIGRAVITY_CONTEXT_GUARD_TOKENS;
+  const modelOverrides = { "antigravity-pool/gemini-4-neon": { reserveTokens: mockModel.contextWindow - 100 } };
+  const followHandlers: Handler[] = [];
+  antigravityExtension({
+    ...fakePi,
+    on: (event: string, handler: Handler) => {
+      if (event === "agent_settled") followHandlers.push(handler);
+    },
+  } as unknown as ExtensionAPI);
+  await followHandlers[0]!({}, okCtx);
+  assert.equal(compactCalls, 1);
+  writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { modelOverrides } }));
+  await followHandlers[0]!({}, okCtx);
+  assert.equal(compactCalls, 2);
 } finally {
   delete process.env.ANTIGRAVITY_CONTEXT_GUARD_TOKENS;
+  if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+  else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+  rmSync(agentDir, { recursive: true, force: true });
 }
 
