@@ -4,6 +4,7 @@
 
 ### Changed
 
+- ExoMind: recall finds a note as soon as you save it with `exom_capture` or `/remember`. Before, new notes stayed hidden until you ran `exom index` yourself.
 - Antigravity Pool: long transcripts compact at the `compaction.reserveTokens` threshold you set for the model, and at 80% of the window at the latest. Before, the transcript always waited for 80%. `ANTIGRAVITY_CONTEXT_GUARD_TOKENS` still takes priority.
 - BTW: the side chat's header shows its state in the accent color while a tool runs and stays quiet when idle, so you can tell at a glance whether it is busy.
 - UI: the streaming spinner is now a breathing bloom — a charm that swells from a dim speck to an accent flower and back — in your theme's colors, replacing the plain dot.

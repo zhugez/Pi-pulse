@@ -47,6 +47,32 @@ export function resolveVaultRoot(): string | undefined {
   return yasna;
 }
 
+let indexing: Promise<unknown> = Promise.resolve();
+
+/** Save a note, then rebuild the graph. Recall reads only the graph, so it cannot find an unindexed note. */
+async function captureNote(input: string): Promise<ExomResult> {
+  const vault = resolveVaultRoot();
+  const args = ["capture", "--input", input];
+  if (vault) {
+    args.push("--notes-root", vault);
+  }
+
+  const captured = await execExom(args);
+  if (captured.exitCode !== 0 || !vault) return captured;
+
+  // Rebuild one at a time, or a slower, older rebuild could overwrite a newer graph.
+  const indexArgs = ["index", "--notes-root", vault, "--out-root", path.join(vault, ".neural")];
+  const rebuild = indexing.then(() => execExom(indexArgs));
+  indexing = rebuild;
+  const indexed = await rebuild;
+  if (indexed.exitCode === 0) return captured;
+
+  return {
+    ...captured,
+    stdout: `${captured.stdout.trim()}\nThe note is saved, but the index update failed, so recall cannot find it yet. Do not save it again. Error: ${indexed.stderr.trim() || "unknown error"}`,
+  };
+}
+
 export default function registerExoMind(pi: ExtensionAPI): void {
   // 1. Tool: exom_recall
   pi.registerTool({
@@ -115,13 +141,7 @@ export default function registerExoMind(pi: ExtensionAPI): void {
     }),
     execute: async (_toolCallId, params): Promise<AgentToolResult<Record<string, unknown>>> => {
       const { input } = params as { input: string };
-      const vault = resolveVaultRoot();
-      const args = ["capture", "--input", input];
-      if (vault) {
-        args.push("--notes-root", vault);
-      }
-
-      const { stdout, stderr, exitCode } = await execExom(args);
+      const { stdout, stderr, exitCode } = await captureNote(input);
       if (exitCode !== 0) {
         return {
           content: [
@@ -151,13 +171,7 @@ export default function registerExoMind(pi: ExtensionAPI): void {
         return;
       }
 
-      const vault = resolveVaultRoot();
-      const cmdArgs = ["capture", "--input", trimmed];
-      if (vault) {
-        cmdArgs.push("--notes-root", vault);
-      }
-
-      const { stdout, stderr, exitCode } = await execExom(cmdArgs);
+      const { stdout, stderr, exitCode } = await captureNote(trimmed);
       if (exitCode === 0) {
         ctx.ui?.notify?.(`🧠 Saved to ExoMind:\n${stdout.trim()}`, "info");
       } else {
